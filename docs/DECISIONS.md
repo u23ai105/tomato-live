@@ -398,7 +398,7 @@ Surge changes how dispatch searches for a rider. It never changes prices, the ma
 
 ## 017 · How do we limit abuse without blocking the evaluator?
 
-**23 December 2026 · Layered rate limits recommended · Awaiting selection**
+**Accepted 23 December 2026 · Layered rate limits**
 
 | Option | Advantage | Cost or failure mode |
 | --- | --- | --- |
@@ -406,7 +406,7 @@ Surge changes how dispatch searches for a rider. It never changes prices, the ma
 | B. Redis atomic token buckets | Consistent actor quotas across API replicas. | Adds memory, a network dependency and an outage policy to the single-server deployment. |
 | C. Generous Nginx IP limit plus NestJS actor limits | Isolates riders and routes with no database writes per ping or new service on A1. | In-memory counters reset on restart and multiply across API processes. Revisit B before adding replicas. |
 
-**Recommendation C.** Accept client IPs only from trusted infrastructure. Keep the API behind the proxy. Use a broad IP ceiling before JWT verification, then key bounded, idle-expiring token buckets by verified role, subject and route group. Use a monotonic clock and update each bucket synchronously. A burst spends saved tokens. Reject excess traffic with 429, Retry-After and the common JSON error format at both layers.
+**Selection C.** Accept client IPs only from trusted infrastructure. Keep the API behind the proxy. Use a broad IP ceiling before JWT verification, then key bounded, idle-expiring token buckets by verified role, subject and route group. Use a monotonic clock and update each bucket synchronously. A burst spends saved tokens. Reject excess traffic with 429, Retry-After and the common JSON error format at both layers.
 
 **Starting values to test.** Allow one GPS update per second per rider with a burst of five, and five offer reads per second with a burst of ten. Keep acceptance separate so polling cannot consume its allowance. Limit open tracking streams per customer and release slots on disconnect or token expiry. Count reconnects separately from events. Give signed payments and order transitions headroom for a single busy restaurant. Verify signatures before charging any provider-specific quota. Cap actor creation by both requests and total actors per IP, allowing at least 100 riders, 300 customers and a restaurant in one call. Use atomic PostgreSQL counters for provisioning and shared AI budgets only. Fall back to local support tools on model quota exhaustion.
 
@@ -418,7 +418,7 @@ Surge changes how dispatch searches for a rider. It never changes prices, the ma
 
 | Topic | Question to settle | Evidence needed |
 | --- | --- | --- |
-| Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
+
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
 | Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
 
