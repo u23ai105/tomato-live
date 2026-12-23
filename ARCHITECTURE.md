@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus, orders, payment confirmation and queue insertion. The separate worker consumes PostgreSQL jobs. The API streams customer updates through SSE. The Nginx example is tested locally.
+The evaluation deployment runs on a single Mumbai EC2 t3.small. The API uses PostgreSQL for logins, actor provisioning, menus, orders, payment confirmation and queue insertion. The separate worker consumes PostgreSQL jobs. The API streams customer updates through SSE. The [deployed proxy](deploy/runtime/https.conf) terminates TLS and streams SSE without buffering. The isolated simulator is disabled on this host.
 
 ```mermaid
 flowchart LR
@@ -108,3 +108,9 @@ Nest serves a bundled static client under `/ops/`. The browser makes one admin o
 Dispatch p95 measures time from READY to the first offer for orders made READY in the past hour that have received an offer. Orders still awaiting a first offer are missing from the percentile. Always inspect the queue alongside it. The delivery counter resets at midnight in Kolkata. Shared routes count BATCH_PLANNED events over an hour. Surge counts jobs created in that hour whose latest recorded decision is SURGE. Sparkline history starts on page load and retains up to 45 observations.
 
 The demo driver uses HTTP for provisioning, checkout, payment, transitions, GPS and offer acceptance. Only the normal workers assign offers. It reads actual stop sequences and accelerates straight-line movement for the walkthrough. After a successful run it removes just those synthetic positions, so the next run cannot assign work to a stopped driver. A crash can leave unfinished orders. Restart the disposable environment in that case. This process-local driver assumes one API instance and a dedicated database. Keep it disabled for load tests and public evaluation. The base map uses [OpenStreetMap tiles](https://operations.osmfoundation.org/policies/tiles/) in the browser with visible attribution. Tile outages leave a position-only map.
+
+## Deployment boundary
+
+Only Nginx publishes HTTP and HTTPS ports. The private Compose network carries API traffic and database connections. Migrations run under a dedicated owner connection. Normal requests and both workers use a restricted database role. The API holds signing and provider credentials. A failed idle PostgreSQL connection is evicted and logged without taking down the process. A failed in-flight operation can still return an error, so clients must retain idempotency keys and retry safely.
+
+The release image is built off-host for x86 Linux. Standard CPU credits cap sustained throughput. Short tests on an idle instance may benefit from accrued credits. The API, workers and database share one disk and one failure domain. The [recovery guide](deploy/README.md) covers bootstrapping, renewal, database dumps, service checks and host replacement.

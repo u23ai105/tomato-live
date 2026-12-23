@@ -2,6 +2,12 @@
 
 Tomato Live is a food delivery backend for the India AI Open. The design separates customer requests from rider dispatch so an order can wait for capacity without holding an HTTP connection.
 
+## Public evaluation API
+
+[Swagger UI](https://15.252.207.79/docs) · [OpenAPI JSON](https://15.252.207.79/docs-json) · [Health](https://15.252.207.79/api/health) · [Operator sign-in](https://15.252.207.79/ops/)
+
+The evaluation origin is `https://15.252.207.79`. Use [test actors](#test-logins-and-checkout) for customer, restaurant and rider tokens. Only synthetic orders and the organizer's mock payment provider belong here. The operator login is private. To try the interactive simulation controls, run the isolated dashboard below. See the [deployment guide](deploy/README.md) and [measurements](docs/DEMO-AND-TESTS.md).
+
 ## Interactive dispatch demo
 
 With Node.js 22.12+ and Docker running, run `npm ci` once, then `npm run dashboard`. Open [the local dashboard](http://127.0.0.1:3100/ops/) using the exact address shown. The first visit starts 20 orders and 14 riders in Surat. It uses a disposable PostGIS database, a loopback-only API, two worker processes and a temporary admin session. Stop it with Ctrl+C. Set DASHBOARD_PORT to change the port.
@@ -27,6 +33,7 @@ With Node.js 22.12+ and Docker running, use `npm ci` then `npm run simulate`. Th
 | `npm run demo:dispatch` | Compare identical rider shortages with surge expansion off and on, and see the two resulting shared routes |
 | `npm run test:burst` | Hold deliveries at capacity, verify 100 waiting orders, then release slots |
 | `npm run test:db` | Database constraints, HTTP races, real 30-second expiry, tracking and rate limits |
+| `npm run test:release -- --load` | Build the Linux release and test HTTPS, recovery, restore and the two-minute workload locally |
 | `npm run test:proxy` | Local HTTPS through Docker Desktop Nginx with a temporary certificate and reduced edge limit |
 
 For a separate isolated deployment, set SIMULATOR_URL to its HTTPS origin and provide its PAYMENT_WEBHOOK_SECRET privately. Run `npm run simulate:api -- --orders 200 --riders 100 --streams 200`. The API-only driver uses the evaluation endpoints and leaves those test records in place. Use an empty test environment with ENABLE_EVAL=true and running workers. The database checks run only in the disposable harness. Movement uses synthetic coordinates, simplified pickup and delivery times and five-second GPS ticks.
@@ -56,7 +63,7 @@ For persistent development, set DATABASE_URL in .env to a dedicated PostgreSQL d
 
 After migrating, set JWT_SECRET to a private random value of at least 32 bytes in .env. Generate one locally with `openssl rand -hex 32`. Set ENABLE_EVAL=true only for isolated test deployments. Restart the application. Keep real user data and funds off the evaluation service.
 
-1. In [Swagger UI](http://localhost:3000/docs) call `POST /api/eval/actors` with the payload below. It returns one-hour bearer tokens for the three roles. Customers and restaurants receive id and token. Riders also receive capacity. Riders must send a location before becoming dispatch candidates.
+1. In [public Swagger UI](https://15.252.207.79/docs) or [local Swagger UI](http://localhost:3000/docs) call `POST /api/eval/actors` with the payload below. It returns one-hour bearer tokens for the three roles. Customers and restaurants receive id and token. Riders also receive capacity. Riders must send a location before becoming dispatch candidates.
 2. Paste a customer token into Authorize. Call `GET /api/restaurants/{id}/menu` using an issued restaurant ID. Prices are in rupees.
 3. Call `POST /api/orders` with a fresh Idempotency-Key and replace the IDs in the checkout example. Use the same key and payload to replay the original 201. A changed payload returns 409. Read current state with `GET /api/orders/{id}`.
 4. To test an admin locally, supply ADMIN_LOGIN and ADMIN_PASSWORD (16–256 characters) to the one-time `npm run admin:create` command through a private process environment. Use `POST /api/auth/login` with login and password for a 15-minute admin token. No admin credentials are bundled.
@@ -182,7 +189,7 @@ These are demo thresholds. Exceeding one flags the observed stage for investigat
 - Tested locally — two-order route planning across restaurants, detour and deadline checks, surge-aware radius expansion and route following in the simulator.
 - Tested in Chrome — the [operations dashboard](#interactive-dispatch-demo), simulation controls, queue, support traces, mobile layout and login.
 
-No live deployment yet. Keep private configuration in the ignored .env file.
+The evaluation API runs in Mumbai on one AWS EC2 host with two worker processes. Public HTTPS and authenticated SSE were verified from outside AWS. Availability depends on the host, renewal automation and remaining Free Plan credits. Keep private configuration outside Git.
 
 ## Engineering notes
 
@@ -207,3 +214,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex implemented shared-route enumeration, localized surge handling, rider and admin inspection endpoints and the dispatch walkthrough. The simulator now follows assigned stops and counts shared-route plans.
 
 23 December 2026 — Codex built the admin dashboard, simulation driver, query indexes and browser checks. The demo drives synthetic orders and rider movement through the API.
+
+23 December 2026 — Codex packaged the Linux release, fixed idle database connection recovery, deployed the Mumbai evaluation instance, and tested HTTPS, SSE, role separation, backups and live support routing. The [test log](docs/DEMO-AND-TESTS.md) includes the failed first public load attempt.

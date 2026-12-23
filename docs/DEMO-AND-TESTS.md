@@ -1,6 +1,20 @@
 # Tomato Live demo and verification plan
 
-The local results below cover core dispatch, tracking, support and the three bonus features. Public deployment tests remain pending. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
+The results below distinguish public HTTPS tests from local component and release tests. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
+
+## Public HTTPS checks · 23 December 2026
+
+The AWS Mumbai deployment uses one t3.small in Standard CPU mode, a 20 GiB encrypted gp3 root disk, two workers, one NestJS API, PostgreSQL/PostGIS and Nginx. A fresh Chrome context loaded the HTTPS root and saw 21 operations at /docs. Operator sign-in and sign-out worked with simulation controls disabled. Anonymous access to the admin overview returned 401.
+
+The [remote smoke test](../test/live.mjs) verified actor isolation, idempotent checkout, rejection of acceptance before payment, forged and replayed webhook rejection, assignment to the nearer of two riders, a GPS change, a live ETA and delivery. Seven tracking updates arrived. Groq selected get_order_tracking in 582 ms and explain_order_delay in 430 ms on the synthetic order. These are individual end-to-end support API observations.
+
+**First load attempt, failed.** The test started immediately after a CPU-intensive host setup, with almost zero accrued CPU credits. The client waited for whole-fleet GPS, status and acceptance rounds in sequence. In a mid-run snapshot of 164 orders, p95 time to first offer was 1,822 ms and p95 time to acceptance was 17,797 ms. The driver stopped on HTTP 409 after an offer expired. PostgreSQL confirmed EXPIRED for that offer. The run created 278 orders and delivered 118 before interruption. No duplicate assignment or over-capacity rider was observed. The trial was backed up and archived separately on the host, preserving the evidence and isolating unfinished work. Timeouts and capacity checks remain unchanged.
+
+## Linux release test · 23 December 2026
+
+`npm run test:release -- --load` built the x86 Linux image on Docker Desktop. It exercised Nginx over verified local TLS, one read-only API container, two worker containers and a PostgreSQL/PostGIS volume. All eight READY orders queued with zero offers while both workers were stopped. Restarting the workers completed all eight deliveries and all eight SSE streams. The test restored a dump into a second database, restarted PostgreSQL and verified no application container restarts.
+
+After the first fleet aged out, 300 orders arrived over 120 seconds. With 100 moving riders, all 300 delivered in 131.36 seconds including drain. The runner observed 3,772 SSE messages, 585 position changes, 300 terminal streams and a maximum load of two. Database checks found a single offer for each order, no unfinished jobs and no occupied rider slots. Time from READY to first offer was 238 ms at p95. The initial queue and restore exercise used separate orders, excluded from that percentile.
 
 ## Interactive walkthrough · 23 December 2026
 
@@ -66,7 +80,7 @@ The sustained run scheduled arrivals over 120 seconds and allowed outstanding de
 
 The separate `npm run test:burst` regression with API limits enabled recorded 1,227 ms first-wave p95 and 3,279 ms overall p95 including capacity wait. 200 slots filled, 100 orders waited and all 300 completed in 5.652 seconds. This test deliberately excludes SSE to isolate dispatch behavior.
 
-The local TLS test ran a temporary Nginx container with a disposable certificate and a lowered IP ceiling. A live SSE snapshot arrived before the client timeout. A burst using varying forwarded IP headers produced JSON 429 and Retry-After. Reproduce with `npm run test:proxy` on Docker Desktop. Public HTTPS and deployment measurements remain pending.
+The local TLS test ran a temporary Nginx container with a disposable certificate and a lowered IP ceiling. A live SSE snapshot arrived before the client timeout. A burst using varying forwarded IP headers produced JSON 429 and Retry-After. Reproduce with `npm run test:proxy` on Docker Desktop. See the public checks above for the deployed proxy.
 
 ## Earlier local dispatch results · 23 December 2026
 
@@ -100,7 +114,7 @@ With 100 riders at capacity two and no completions, at most 200 orders can be as
 
 ## Can the selected A1 host pass the evaluation?
 
-**Verification pending.** [Decision 002](DECISIONS.md) selects A1. The EC2 dry run checked launch permission. No API, capacity or uptime test has run yet. The tests below decide whether to keep the single-host deployment.
+**Evaluation criteria.** [Decision 002](DECISIONS.md) selects A1. The live tests above cover a limited workload. Use the following checks when assessing sustained operation and any future scaling change.
 
 1. Generate load from another machine. Run the 200-order simulator and the 300-order burst with two competing worker processes, five-second pings, open tracking streams and signed payments. Record p50, p95 and maximum READY-to-offer latency for eligible orders, stream lag, failures, oldest queued job age and successful assignments. Aim for p95 within two seconds as an internal target. The brief gives no exact percentile.
 2. Check memory, disk growth, database connections and CPU credit balance during repeated bursts and a longer run. A short burst can hide throttling. Avoid storing an unbounded ping history. Repeat with a slow support provider to confirm dispatch and tracking remain responsive.

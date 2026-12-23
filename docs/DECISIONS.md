@@ -478,11 +478,29 @@ The brief leaves the creation body open. Require restaurant_id and dropoff coord
 
 **Walkthrough question.** How can dispatch p95 stay low during a shortage? It only observes orders which received a first offer. Inspect the oldest READY wait in Queue alongside p95. Run `npm run test:burst` to demonstrate 100 orders waiting behind the first 200.
 
+## 021 · How do we keep A1 running on a Free Plan?
+
+**23 December 2026 · Deployment design.** The owner selected a single host and zero out-of-pocket cost. We use a 20 GiB encrypted root volume and one static public IP. A dry run checks launch permission, account type, expiry, available credit reserve, and instance type eligibility. Credit exhaustion can end service early. The scripts never request a paid plan.
+
+| Choice | Advantage | Trade-off or failure |
+| --- | --- | --- |
+| One Compose project with restart policies, selected | Reuses one Linux release for the API, both workers and the migration job. One host can run the same stack as the release test. | A host outage interrupts every role. Enforce memory limits, cap logs, keep PostgreSQL private and track disk usage. |
+| Separate database VM | Isolates database CPU and filesystem load. | Extra credits, network paths and recovery work. Revisit if representative tests show resource contention. |
+| Managed database plus application platform | Less database maintenance and independent scaling. | Plan eligibility, external connection limits, deployment effort and cost uncertainty in this window. |
+
+**HTTPS.** Choose a reserved IP with a [Let's Encrypt IP certificate](https://letsencrypt.org/2026/03/11/shorter-certs-certbot) to avoid a paid domain. The address survives an instance restart. Six-day validity makes automated renewal essential. Keep TCP 80 available for challenges, check renewal every six hours and inspect the remaining certificate lifetime. A domain would make a later move to another address easier.
+
+**Why separate migration credentials?** The API and workers share a runtime role limited to application tables. A disposable migration job has the database owner role needed to install PostGIS and change the schema. Only the API receives the signing and provider credentials. Root on the host remains trusted. Keep the recovery material outside Git.
+
+**Recovery evidence.** A database restart initially triggered an unhandled error on idle pooled PostgreSQL connections, terminating the API and workers. Docker brought them back, but process death would disrupt tracking. We now listen for pool errors, let the pool evict the broken connection and reconnect on demand. Active transaction failures still reach the caller. The release test checks for zero application restarts, performs a real restore and exercises worker downtime. Local dumps alone do not survive losing the disk.
+
+**Walkthrough question.** How would a healthy HTTP endpoint hide a stopped dispatch worker? Liveness only tests the API process. Compare the worker count and overdue job timestamps with the oldest READY wait. Work regularly rescheduled due to capacity should lead to a supply investigation. Jobs with past-due processing times and expired leases need a worker investigation. See the [operations runbook](../deploy/README.md).
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |
 | --- | --- | --- |
-| Deployment | Which eligible host can stay online at zero cost for the evaluation window? | Confirm account credits and expiry, spending limits, region, storage and recovery |
+| Deployment | How well does A1 handle repeated busy periods? | Track CPU credit balance, oldest READY wait, p95 dispatch, disk and recovery |
 | Public verification | What can be claimed on the submission? | Incognito docs, real HTTPS and SSE, remote simulator report and public Git history |
 
 ## What to capture for each decision

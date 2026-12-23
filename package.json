@@ -19,7 +19,9 @@
     "demo:support": "npm run build && bash test/database.sh support",
     "demo:dispatch": "npm run build && bash test/database.sh dispatch",
     "dashboard": "npm run build && bash test/database.sh dashboard",
-    "test:ui": "npm run build && bash test/database.sh dashboard test"
+    "test:ui": "npm run build && bash test/database.sh dashboard test",
+    "build:release": "docker build --platform linux/amd64 -t tomato-live:release .",
+    "test:release": "npm run build:release && bash test/release.sh"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.15",

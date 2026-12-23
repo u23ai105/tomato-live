@@ -7,3 +7,7 @@ coverage/
 *.pem
 *.key
 .DS_Store
+deploy/runtime/edge/
+deploy/runtime/certs/
+deploy/runtime/acme/
+deploy/runtime/backups/

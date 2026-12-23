@@ -1,0 +1,84 @@
+x-defaults: &defaults
+  restart: unless-stopped
+  logging:
+    driver: local
+    options: {max-size: "8m", max-file: "3"}
+x-app: &app
+  <<: *defaults
+  image: ${RELEASE:-tomato-live:release}
+  platform: linux/amd64
+  pull_policy: never
+  depends_on:
+    db: {condition: service_healthy}
+  init: true
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  environment: &connection
+    DATABASE_URL: postgresql://app_runtime:${RUNTIME_PASSWORD:?required}@db:5432/tomato
+services:
+  db:
+    <<: *defaults
+    image: postgis/postgis:16-3.5
+    platform: linux/amd64
+    environment:
+      POSTGRES_USER: tomato
+      RUNTIME_PASSWORD: ${RUNTIME_PASSWORD:?required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?required}
+      POSTGRES_DB: tomato
+    command: [postgres, -c, shared_buffers=128MB, -c, work_mem=2MB, -c, max_connections=60]
+    mem_limit: 640m
+    shm_size: 128mb
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, tomato, -d, tomato]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *app
+    restart: "no"
+    command: [node, dist/db/migrate.js]
+    profiles: [tools]
+    environment:
+      DATABASE_URL: postgresql://tomato:${DB_PASSWORD:?required}@db:5432/tomato
+  api:
+    <<: *app
+    mem_limit: 420m
+    environment:
+      <<: *connection
+      NODE_OPTIONS: --max-old-space-size=280
+      JWT_SECRET: ${JWT_SECRET:?required}
+      PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?required}
+      ENABLE_EVAL: "true"
+      ENABLE_OPS_SIMULATION: "false"
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      TRUSTED_PROXY: "1"
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 30s
+      start_period: 15s
+      timeout: 6s
+      retries: 3
+  worker:
+    <<: *app
+    command: [node, dist/dispatch/main.js]
+    mem_limit: 170m
+    environment:
+      <<: *connection
+      NODE_OPTIONS: --max-old-space-size=105
+    deploy:
+      replicas: 2
+  edge:
+    <<: *defaults
+    image: nginx:alpine
+    mem_limit: 90m
+    ports:
+      - "${HTTP_BIND:-80}:80"
+      - "${HTTPS_BIND:-443}:443"
+    volumes:
+      - ./edge:/etc/nginx/conf.d:ro
+      - ./acme:/var/www/acme:ro
+      - ./certs:/etc/letsencrypt:ro
+volumes:
+  pgdata:
