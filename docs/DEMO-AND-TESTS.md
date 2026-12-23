@@ -2,6 +2,29 @@
 
 The results below distinguish public HTTPS tests from local component and release tests. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
 
+## Public deployment retest · 24 December 2026 IST
+
+The second public test started at 18:29:39 UTC on December 23 and ended after midnight in India. Orders arrived over 120 seconds. The last deliveries took about 12 more seconds. The client used HTTPS from outside AWS, one SSE subscription per order, 100 riders with capacity two and independent polling schedules. The deployed application was unchanged from the failed run. The host had been idle for several minutes and could accrue CPU credits. These results do not isolate the effect of changing the simulator.
+
+| Measurement | Public retest |
+| --- | ---: |
+| Orders delivered | 300 of 300 |
+| READY to first offer, p95 | 208 ms |
+| READY to accepted offer, p95 | 1,343 ms |
+| Duplicate assignments / reoffers | 0 / 0 |
+| Peak load per rider | 2 |
+| Shared route plans observed | 149 |
+| Terminal tracking streams | 300 of 300 |
+| SSE messages / position changes | 3,782 / 587 |
+| GPS updates per rider | 27 |
+| API requests counted by the simulator, excluding tracking | 17,969 |
+| Unfinished jobs / occupied slots at end | 0 / 0 |
+| Total runtime including drain | 132.07 s |
+
+The simulator checked each acceptance receipt and peak load. A [database report](../deploy/runtime/report.sql) independently counted offers and acceptances and measured timing from database timestamps. The comparable local release run completed in 131.59 seconds with a 216 ms first-offer p95. A separate `npm run test:slow-rider` held one offer poll for 8.5 seconds. All nine other riders continued to ping and all 20 orders finished. The normal 200-order local simulation passed with 200 terminal streams.
+
+**Reboot and cost controls.** A Certbot renewal dry run succeeded. The deployment uses the built-in classifier with external inference disabled. The host rebooted with all 300 deliveries intact, two workers, TLS, the API and three timers. The smoke test then delivered one additional order and received seven SSE frames. The two local tools returned the correct status, taking 8 ms and 7 ms in this sample. Routine checks and backup recovery were exercised, but continuous uptime through the end of evaluation cannot be verified in advance.
+
 ## Public HTTPS checks · 23 December 2026
 
 The AWS Mumbai deployment uses one t3.small in Standard CPU mode, a 20 GiB encrypted gp3 root disk, two workers, one NestJS API, PostgreSQL/PostGIS and Nginx. A fresh Chrome context loaded the HTTPS root and saw 21 operations at /docs. Operator sign-in and sign-out worked with simulation controls disabled. Anonymous access to the admin overview returned 401.

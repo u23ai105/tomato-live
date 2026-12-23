@@ -13,7 +13,7 @@ process.env.JWT_SECRET = randomBytes(32).toString('hex');
 process.env.PAYMENT_WEBHOOK_SECRET = randomBytes(32).toString('hex');
 process.env.ENABLE_EVAL = 'true';
 process.env.ENABLE_OPS_SIMULATION = 'true';
-if (testing) delete process.env.GROQ_API_KEY;
+if (testing || !process.argv.includes('--groq')) delete process.env.GROQ_API_KEY;
 
 async function start() {
   const app = await createApp();

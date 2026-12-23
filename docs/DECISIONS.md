@@ -496,6 +496,20 @@ The brief leaves the creation body open. Require restaurant_id and dropoff coord
 
 **Walkthrough question.** How would a healthy HTTP endpoint hide a stopped dispatch worker? Liveness only tests the API process. Compare the worker count and overdue job timestamps with the oldest READY wait. Work regularly rescheduled due to capacity should lead to a supply investigation. Jobs with past-due processing times and expired leases need a worker investigation. See the [operations runbook](../deploy/README.md).
 
+## 022 · What did the first public load run change?
+
+**24 December 2026 · Independent rider schedules with bounded concurrency.** The first simulator waited for all riders to finish each stage of a polling round. When server CPU credits were low and the fleet was busy, slow requests delayed the next round for everyone. One accept arrived after expiry and correctly returned 409. The driver failed the run and the evaluation database was archived.
+
+| Option | Benefit | Risk |
+| --- | --- | --- |
+| Keep synchronized rounds | Simple counts and shared tick times | One slow rider delays unrelated riders |
+| Give each rider its own loop with 20 concurrent turns, selected | Each rider serializes its own GPS, stops and acceptance while others advance | GPS can still drift at saturation. Report both minimum and maximum ping counts |
+| Buy continuous CPU or switch to Unlimited | More sustained throughput | Can consume additional account credits, conflicting with the cost constraint |
+
+The simulator records an assignment after a successful acceptance receipt. It checks duplicate order IDs, capacity, the route and terminal SSE messages. An unexpected 409 still fails the run. A separate test holds one poll while the other nine riders send fresh positions. The public retest benefited from idle time as well as the scheduler change. A single passing two-minute workload cannot prove sustained throughput or performance immediately after a CPU-heavy deployment.
+
+**Cost boundary.** Keep AWS on its [Free account plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) and EC2 on Standard CPU credits. No paid upgrade is part of this project. The account closes if the Free Plan expires or the credits run out. Avoid paid-plan upgrades, including triggers such as joining AWS Organizations. The [Groq billing tier](https://console.groq.com/docs/billing-faqs) could not be verified for the supplied key. Remove that key from the public API and default to the local classifier on the disposable dashboard. Both use the same two owner-checked tools. The local classifier trades paraphrase coverage for predictable cost and latency.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |

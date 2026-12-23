@@ -6,7 +6,7 @@ const {join} = require('node:path');
 const root=join(homedir(),'.config','tomato-live');
 const secret=()=>randomBytes(32).toString('hex');
 const payment=process.env.PAYMENT_WEBHOOK_SECRET;
-const groq=process.env.GROQ_API_KEY||'';
+const groq=process.argv.includes('--groq') ? (process.env.GROQ_API_KEY||'') : '';
 if (!payment || !/^[A-Za-z0-9_-]+$/.test(payment) || !/^[A-Za-z0-9_-]*$/.test(groq)) {
   throw new Error('Set the mock webhook secret privately and check the optional provider key.');
 }

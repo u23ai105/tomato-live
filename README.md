@@ -8,12 +8,14 @@ Tomato Live is a food delivery backend for the India AI Open. The design separat
 
 The evaluation origin is `https://15.252.207.79`. Use [test actors](#test-logins-and-checkout) for customer, restaurant and rider tokens. Only synthetic orders and the organizer's mock payment provider belong here. The operator login is private. To try the interactive simulation controls, run the isolated dashboard below. See the [deployment guide](deploy/README.md) and [measurements](docs/DEMO-AND-TESTS.md).
 
+The [public workload retest](docs/DEMO-AND-TESTS.md) delivered all 300 orders submitted over two minutes with 100 riders. The database recorded zero double assignments, a 208 ms p95 to first offer and a 1.343 s p95 to acceptance. The 300 tracking streams completed in 132.07 seconds including final deliveries. The first run under CPU throttling exposed a simulator delay. Both runs and their limitations are recorded.
+
 ## Interactive dispatch demo
 
 With Node.js 22.12+ and Docker running, run `npm ci` once, then `npm run dashboard`. Open [the local dashboard](http://127.0.0.1:3100/ops/) using the exact address shown. The first visit starts 20 orders and 14 riders in Surat. It uses a disposable PostGIS database, a loopback-only API, two worker processes and a temporary admin session. Stop it with Ctrl+C. Set DASHBOARD_PORT to change the port.
 
 - Open an order for its live ETA, history, dispatch decision and remaining stops. The **Queue** tab shows waiting jobs, retries and pending offer deadlines. Select a rider to see active and reserved slots.
-- Use **AI Support** to ask about a simulated order. Its tool trace identifies the router, tool and response time. An optional GROQ_API_KEY in the ignored .env enables external intent selection. The local classifier works without it.
+- Use **AI Support** to ask about a simulated order. Its tool trace identifies the router, tool and response time. The dashboard and evaluation host use the built-in intent classifier by default. To test the external router, check your provider billing plan first and explicitly run `npm run dashboard -- --groq` with GROQ_API_KEY in the ignored .env.
 - Click **Running** to finish early, then **Run simulation** to try a shared route or a demand surge. [Follow the demo script](docs/DEMO-AND-TESTS.md) for what to check.
 - Run `npm run test:ui` with Chrome installed for the isolated browser regression. This test blocks external tiles and disables Groq.
 
@@ -33,6 +35,7 @@ With Node.js 22.12+ and Docker running, use `npm ci` then `npm run simulate`. Th
 | `npm run demo:dispatch` | Compare identical rider shortages with surge expansion off and on, and see the two resulting shared routes |
 | `npm run test:burst` | Hold deliveries at capacity, verify 100 waiting orders, then release slots |
 | `npm run test:db` | Database constraints, HTTP races, real 30-second expiry, tracking and rate limits |
+| `npm run test:slow-rider` | Hold one rider poll for 8.5 seconds and verify the rest of the fleet keeps moving |
 | `npm run test:release -- --load` | Build the Linux release and test HTTPS, recovery, restore and the two-minute workload locally |
 | `npm run test:proxy` | Local HTTPS through Docker Desktop Nginx with a temporary certificate and reduced edge limit |
 
@@ -216,3 +219,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex built the admin dashboard, simulation driver, query indexes and browser checks. The demo drives synthetic orders and rider movement through the API.
 
 23 December 2026 — Codex packaged the Linux release, fixed idle database connection recovery, deployed the Mumbai evaluation instance, and tested HTTPS, SSE, role separation, backups and live support routing. The [test log](docs/DEMO-AND-TESTS.md) includes the failed first public load attempt.
+
+24 December 2026 — Codex separated simulator rider schedules, added a slow-rider regression, recorded the complete public retest and rebooted the host to verify recovery. The public deployment now runs support tools locally to avoid external inference charges.

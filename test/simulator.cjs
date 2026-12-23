@@ -15,6 +15,20 @@ process.env.ENABLE_EVAL = 'true';
 async function run() {
   const { simulate } = await import('../scripts/simulate.mjs');
   const app = await createApp();
+  // Delay one HTTP request in the disposable harness only. With a fleet-wide
+  // barrier, no other rider could send its second GPS ping during this wait.
+  const slow=process.env.TEST_SLOW_RIDER==='true';
+  let held=false, delayed=false;
+  const moved=new Set();
+  if(slow) app.use((req,_res,next)=>{
+    if(!delayed && req.method==='GET' && req.path.endsWith('/offers')){
+      delayed=held=true;
+      setTimeout(()=>{ held=false; next(); },8500);
+      return;
+    }
+    if(held && req.method==='POST' && req.path.endsWith('/location')) moved.add(req.path);
+    next();
+  });
   await app.listen(0, '127.0.0.1');
   const workers = [1,2].map(()=>{
     const child=spawn(process.execPath,['dist/dispatch/main.js'],{stdio:'inherit'});
@@ -23,6 +37,11 @@ async function run() {
   const db = new Pool({ connectionString:url });
   try {
     await simulate(await app.getUrl(),process.env.PAYMENT_WEBHOOK_SECRET);
+    if(slow){
+      assert.equal(delayed,true);
+      assert.ok(moved.size>0,'One stalled offer poll blocked all other GPS pings');
+      console.log(moved.size,'other riders pinged during the slow offer request');
+    }
     for (const sql of [
       "SELECT id FROM orders WHERE status<>'DELIVERED'",
       'SELECT order_id FROM offers GROUP BY order_id HAVING count(*)<>1',
