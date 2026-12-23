@@ -14,6 +14,8 @@ Run `npm run demo:support` for the disposable local demo. The same order moves t
 
 The walkthrough's trace identifies the selected tool and routing mode. The live variant `npm run demo:support -- --groq` requires GROQ_API_KEY and checks that all three decisions used the provider. Each uses synthetic data. Only the sanitized question and tool definitions go to the external model.
 
+**Live Groq result, 23 December 2026.** Ran `npm run demo:support -- --groq` on commit `a1b2838` with the local NestJS API and disposable PostGIS database. All three responses reported `mode=groq` without fallback. The tracking tool ran at PLACED (671 ms) and PICKED_UP (505 ms). The delay tool ran at READY (541 ms) and reported NO_CONFIRMED_DELAY. The last tracking call returned a 277-second ETA. These timings include routing and database reads for individual requests. They do not measure public deployment latency.
+
 The suite after support integration passed 51 tests across four groups (10 unit and HTTP bootstrap, 7 schema, 5 checkout, 29 lifecycle). The classifier regression test includes 24 questions, including reference phrases. This is a regression set, not a held-out accuracy estimate. Provider tests intercept requests at the HTTP client and simulate tool selection, malicious prose, timeouts and quota responses. Twelve concurrent requests contending for the last three daily calls produced three provider selections and nine local results. All returned the correct order. A timed-out call consumed budget and did not interfere with order transactions. A separate simulator regression completed 200 deliveries and all 200 customer streams in 10.52 seconds.
 
 ## Live tracking and rate-limit tests · 23 December 2026

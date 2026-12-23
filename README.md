@@ -152,7 +152,8 @@ These are demo thresholds. Exceeding one flags the observed stage for investigat
 - Tested against PostgreSQL/PostGIS — schema, monetary representation, spatial search, concurrent claims, rollback and expiry checks.
 - Tested over HTTP — JWT login, evaluation actors, restaurant menus, order creation, idempotency, scoped reads, signed payments and status transitions.
 - Tested locally — SSE tracking, route-aware ETA, proxy and API limits, 200-order simulator.
-- Tested locally — customer support tools, local intent model, admin delay report and simulated Groq responses.
+- Tested locally — customer support tools, local intent model, admin delay report and simulated Groq failure cases.
+- Verified with live Groq — [three tool calls](docs/DEMO-AND-TESTS.md) on one synthetic order using the local API.
 - Planned — detour-optimized batching and surge handling.
 
 No live deployment yet. Keep private configuration in the ignored .env file.
