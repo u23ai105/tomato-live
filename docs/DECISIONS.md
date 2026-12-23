@@ -164,7 +164,7 @@ All four approaches can implement the dispatch guarantees. Compare the code need
 
 ## 006 · How should READY reach the dispatch worker?
 
-**23 December 2026 · PostgreSQL queue recommended · Awaiting selection**
+**Accepted 23 December 2026 · PostgreSQL job table with a separate NestJS worker**
 
 The HTTP handler must persist work for a separate worker. It never searches for riders or creates offers. A successful READY response must survive a crash before a worker starts. A retry must never create a second live offer.
 
@@ -175,11 +175,29 @@ The HTTP handler must persist work for a separate worker. It never searches for 
 | C. RabbitMQ | [Publisher confirms and consumer acknowledgements](https://www.rabbitmq.com/docs/confirms) support reliable delivery to independent consumers. | Another service to operate. Still needs a durable handoff from PostgreSQL, redelivery handling and a timeout strategy. |
 | D. Kafka | [Partitioned event history](https://kafka.apache.org/intro/) is useful if several independent consumers need replay. | Adds broker, offset and scheduling work for a small dispatch queue. A partition alone cannot enforce capacity across different orders. |
 
-**Proposed design for A.** Insert a unique dispatch job in the same transaction that marks the order READY. A separate NestJS worker claims due jobs with FOR UPDATE SKIP LOCKED in a short transaction, recording a lease deadline and claim token. After finding candidates, it rechecks the current claim, order eligibility and rider availability. It commits the offer, its expiry job and completion of the original job together. Reject stale claims and enforce at most one pending offer per order. Keep order assignment and rider capacity protections independent of job claiming.
+**Selection.** The owner accepted A. Insert a unique dispatch job in the same transaction that marks the order READY. A separate NestJS worker claims due jobs with FOR UPDATE SKIP LOCKED in a short transaction, recording a lease deadline and claim token. After finding candidates, it rechecks the current claim, order eligibility and rider availability. It commits the offer, its expiry job and completion of the original job together. Reject stale claims and enforce at most one pending offer per order. Keep order assignment and rider capacity protections independent of job claiming.
 
 **Recovery and timeouts.** Before commit, a crash rolls back all writes in that transaction. After a claim, a dead worker's lease eventually expires and another worker can try again. After offer commit, the expiry job already exists. At 30 seconds the acceptance path checks the database clock even if the expiry worker is delayed. The expiry handler only expires the matching pending offer and schedules the next candidate. Reschedule normal no-rider cases separately from failures. Back off on transient failures, surface repeated faults for investigation and support safe replay.
 
 **Walkthrough and verification.** Kill the worker immediately after claim and immediately after offer commit. Restart two workers and resume a stale claimant. Check that exactly one valid offer exists, no READY order is stranded and a late accept cannot win. Track queue age and database load during the 300-order burst. Revisit BullMQ if queue activity measurably harms order transactions after tuning.
+
+## 007 · Where should we store the latest rider positions?
+
+**23 December 2026 · PostGIS recommended · Awaiting selection**
+
+The evaluator's 100 riders pinging every five seconds average 20 writes per second. A synchronized batch can deliver all 100 at once. The number of riders online during a citywide peak is unknown. Test both patterns before deciding how much traffic A1 can handle.
+
+| Choice | Advantage | Cost and failure mode |
+| --- | --- | --- |
+| A. PostGIS in PostgreSQL | One query can filter by pickup radius, freshness, capacity and prior offers before ranking riders. No second service on A1. | Frequent updates create index and cleanup work alongside the order and queue workload. Monitor disk writes, dead rows, query plans and dispatch latency. |
+| B. Redis GEO for current positions | [GEOADD](https://redis.io/docs/latest/commands/geoadd/) and [GEOSEARCH](https://redis.io/docs/latest/commands/geosearch/) move location traffic off PostgreSQL. | Track freshness per rider separately. A fixed shortlist can hide an eligible rider behind stale or full riders. Expand the search as needed and check capacity in PostgreSQL. After data loss, wait for fresh pings. |
+| C. Redis GEO and PostGIS for rider positions | Redis can serve live queries while PostGIS stores sampled positions for route analysis. | Two copies can disagree. Define the live authority, reconcile missed updates, and pay the memory and operational cost of both stores. |
+
+**Recommendation.** Start with A. Store one current row per rider, separate from the row used for capacity. Update it on each valid ping using a server receipt timestamp. Use a GiST index on geography(Point, 4326), [ST_DWithin](https://postgis.net/docs/ST_DWithin.html) for the radius in meters and [ST_Distance](https://postgis.net/docs/ST_Distance.html) for the final ordering. Break equal distances by rider ID. This ranks geographic distance to pickup. Travel time needs a separate ETA decision.
+
+**Failure handling.** Exclude rows aged 60 seconds or more in the query, even if cleanup is delayed. Recheck eligibility before creating an offer and enforce capacity atomically at acceptance. If the first candidate becomes unavailable, try the next eligible candidate. A failed location read should trigger a retry. Never treat an unknown position as a valid one.
+
+**Walkthrough and tests.** Put a stale rider 100 m away, a full rider 150 m away and a free rider 250 m away. Verify the third gets the offer. Test the exact 60-second cutoff, simultaneous pings, radius boundary, ties, out-of-order updates and a new ping from an offline rider. Inspect the query plan on a realistic dataset. Revisit Redis if measured location traffic degrades dispatch after tuning.
 
 ## Decisions to take next
 
@@ -188,7 +206,6 @@ The HTTP handler must persist work for a separate worker. It never searches for 
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
 | Persistence and concurrency | How do we enforce one assignment per order and capacity across orders? | Database invariants, lock order, conflicting transactions and rollback tests |
-| Rider location | How do we find the nearest fresh rider under sustained writes? | Query plan, freshness boundary, out-of-order pings and write latency |
 | Tracking and ETA | What events and estimates can we defend when a connection or GPS signal drops? | Authorized stream, reconnect test, location freshness and known-distance examples |
 | Payments and support | How do we verify raw events and keep tool calls scoped to the customer? | Forgery, duplicate event, amount mismatch, tool failure and cross-customer tests |
 | Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
