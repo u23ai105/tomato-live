@@ -2,7 +2,22 @@
 
 Tomato Live is a food delivery backend for the India AI Open. The design separates customer requests from rider dispatch so an order can wait for capacity without holding an HTTP connection.
 
-## One-command local demo
+## Interactive dispatch demo
+
+With Node.js 22.12+ and Docker running, run `npm ci` once, then `npm run dashboard`. Open [the local dashboard](http://127.0.0.1:3100/ops/) using the exact address shown. The first visit starts 20 orders and 14 riders in Surat. It uses a disposable PostGIS database, a loopback-only API, two worker processes and a temporary admin session. Stop it with Ctrl+C. Set DASHBOARD_PORT to change the port.
+
+- Open an order for its live ETA, history, dispatch decision and remaining stops. The **Queue** tab shows waiting jobs, retries and pending offer deadlines. Select a rider to see active and reserved slots.
+- Use **AI Support** to ask about a simulated order. Its tool trace identifies the router, tool and response time. An optional GROQ_API_KEY in the ignored .env enables external intent selection. The local classifier works without it.
+- Click **Running** to finish early, then **Run simulation** to try a shared route or a demand surge. [Follow the demo script](docs/DEMO-AND-TESTS.md) for what to check.
+- Run `npm run test:ui` with Chrome installed for the isolated browser regression. This test blocks external tiles and disables Groq.
+
+The regular API serves the same page at `/ops/` with [admin sign-in](#test-logins-and-checkout). Only the disposable launcher creates the local session endpoint. Admin JWTs last 15 minutes and stay in page memory. Reload the disposable demo or sign in again after expiry. Keep ENABLE_OPS_SIMULATION=false on the evaluator deployment. For an isolated demonstration instance only, enable both ENABLE_EVAL and ENABLE_OPS_SIMULATION, supply PAYMENT_WEBHOOK_SECRET and start a worker. Never expose the disposable launcher through a tunnel or proxy.
+
+![Tomato Live dashboard with simulated dispatch in Surat](docs/dashboard.png)
+
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). All positions and orders in the screenshot are synthetic.
+
+## One-command load demo
 
 With Node.js 22.12+ and Docker running, use `npm ci` then `npm run simulate`. This starts a disposable PostgreSQL/PostGIS database, migrates it, launches the API and two worker processes, and exercises the HTTP endpoints with 200 orders, 100 moving riders and 200 customer streams. It checks assignments, capacity, route completion and queue cleanup before tearing down. No private keys or cloud account required.
 
@@ -165,6 +180,7 @@ These are demo thresholds. Exceeding one flags the observed stage for investigat
 - Tested locally — customer support tools, local intent model, admin delay report and simulated Groq failure cases.
 - Verified with live Groq — [three tool calls](docs/DEMO-AND-TESTS.md) on one synthetic order using the local API.
 - Tested locally — two-order route planning across restaurants, detour and deadline checks, surge-aware radius expansion and route following in the simulator.
+- Tested in Chrome — the [operations dashboard](#interactive-dispatch-demo), simulation controls, queue, support traces, mobile layout and login.
 
 No live deployment yet. Keep private configuration in the ignored .env file.
 
@@ -189,3 +205,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex implemented support routing, tool execution, operations reporting and the support demo. Tests caught and corrected negation handling and timestamp conversion.
 
 23 December 2026 — Codex implemented shared-route enumeration, localized surge handling, rider and admin inspection endpoints and the dispatch walkthrough. The simulator now follows assigned stops and counts shared-route plans.
+
+23 December 2026 — Codex built the admin dashboard, simulation driver, query indexes and browser checks. The demo drives synthetic orders and rider movement through the API.

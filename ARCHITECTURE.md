@@ -5,6 +5,8 @@ The diagram shows the intended deployment. The API uses PostgreSQL for logins, a
 ```mermaid
 flowchart LR
     Clients -->|HTTPS| Nginx --> API[NestJS API]
+    Operator -->|Admin JWT| API
+    Demo[Optional simulation driver] -->|Synthetic actor requests| API
     API -->|transaction| DB[(PostgreSQL + PostGIS)]
     DB -->|due jobs| Worker[Dispatch worker]
     Worker -->|reserve and offer| DB
@@ -89,3 +91,20 @@ The latest decision for each dispatch job is stored in a JSON column. LOCAL star
 PostGIS supplies pairwise distances between the rider and remaining stops. A shared load requires collecting both orders before either drop-off. At most four sequences qualify when both pickups remain, or two when one order is aboard. Compute travel and service time using the tracking assumptions. Compare each arrival against its solo equivalent and reject excessive additional delay or a missed recorded deadline. Among feasible routes choose the earliest final arrival, then the smallest worst customer delay, then stable stop identifiers. This is a local optimum for one rider and two orders.
 
 The worker considers pending as well as accepted work when testing fit. Acceptance locks affected orders in UUID order, then the offer and rider. The planner always recomputes from the current position and accepted route because GPS can change even when the route version stays fixed. A previously picked-up order keeps its completed pickup. Open stops are replaced transactionally under the rider lock. If the proposal no longer fits, close the pending offer and expiry job, release its reservation and enqueue fresh dispatch before returning 409. The other assignment remains active. Route-version changes notify affected tracking feeds without sending another customer's destination.
+
+## Operations dashboard
+
+Nest serves a bundled static client under `/ops/`. The browser makes one admin overview request at a time, waiting two seconds after each refresh. PostgreSQL supplies the metrics, orders, queue, online fleet and events in one read-only repeatable-read transaction. No lock is held while drawing the map or waiting for the next refresh. The display shows the observation time and marks failures as reconnecting. Customer tracking remains event-driven SSE.
+
+| Admin request | Source and limits |
+| --- | --- |
+| GET /api/admin/ops | Active orders first, up to 300 orders, 300 queue rows, 500 online riders and 30 recent events. Totals use the whole database. |
+| GET /api/admin/ops/orders/{id} | Same tracking snapshot as customer SSE plus decision, attempt count, timeline and the assigned rider's remaining stop IDs in sequence. |
+| GET /api/admin/delays | The dashboard shows the first 100 active orders with the classified evidence. |
+| POST /api/admin/ops/simulation | Starts one city, batch or surge run per API process. Returns 202. Overlapping starts return 409. |
+| POST /api/admin/ops/simulation/finish | Stops creation and speeds up remaining simulated trips. It cannot assign or deliver orders directly. |
+| POST /api/admin/ops/orders/{id}/ask | Restricted to synthetic owners from the latest run. Calls the normal customer support API with the owner's server-side token. |
+
+Dispatch p95 measures time from READY to the first offer for orders made READY in the past hour that have received an offer. Orders still awaiting a first offer are missing from the percentile. Always inspect the queue alongside it. The delivery counter resets at midnight in Kolkata. Shared routes count BATCH_PLANNED events over an hour. Surge counts jobs created in that hour whose latest recorded decision is SURGE. Sparkline history starts on page load and retains up to 45 observations.
+
+The demo driver uses HTTP for provisioning, checkout, payment, transitions, GPS and offer acceptance. Only the normal workers assign offers. It reads actual stop sequences and accelerates straight-line movement for the walkthrough. After a successful run it removes just those synthetic positions, so the next run cannot assign work to a stopped driver. A crash can leave unfinished orders. Restart the disposable environment in that case. This process-local driver assumes one API instance and a dedicated database. Keep it disabled for load tests and public evaluation. The base map uses [OpenStreetMap tiles](https://operations.osmfoundation.org/policies/tiles/) in the browser with visible attribution. Tile outages leave a position-only map.

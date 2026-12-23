@@ -1,4 +1,8 @@
 import 'reflect-metadata';
+import { static as serveStatic } from 'express';
+import { join } from 'node:path';
+import { Simulation } from './ops/simulation';
+import { OperationsController } from './ops/controller';
 import { OrderDataUnavailable, SupportController } from './support/controller';
 import { SupportRouter } from './support/router';
 import { SupportTools } from './support/tools';
@@ -50,10 +54,10 @@ class ApiErrors implements ExceptionFilter {
 @Module({
   controllers: [
     HealthController, AuthController, EvaluationController, OrdersController, LifecycleController,
-    PaymentsController, RidersController, TrackingController, SupportController,
+    PaymentsController, RidersController, TrackingController, SupportController, OperationsController,
   ],
   providers: [
-    Database, Tokens, Gateway, SupportRouter, SupportTools,
+    Database, Tokens, Gateway, SupportRouter, SupportTools, Simulation,
     { provide: APP_INTERCEPTOR, useClass: RouteLimits },
     { provide: APP_GUARD, useClass: AuthGuard },
   ],
@@ -70,6 +74,11 @@ export async function createApp() {
     if (!delay) return next();
     res.setHeader('Retry-After', String(delay));
     res.status(429).json({ error: { code: 'TOO_MANY_REQUESTS', message: 'Rate limit exceeded' } });
+  });
+  app.use('/ops', serveStatic(join(__dirname,'ops-ui'),{index:'index.html'}));
+  app.use('/api/admin', (_req:Request,res:Response,next:NextFunction)=>{
+    res.set('Cache-Control','private, no-store');
+    next();
   });
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new ApiErrors());

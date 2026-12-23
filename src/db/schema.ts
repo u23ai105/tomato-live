@@ -57,6 +57,9 @@ export const orders = pgTable('orders', {
   check('customer_role', sql`${t.customerRole} = 'customer'`),
   check('positive_total', sql`${t.totalPaise} > 0`),
   unique().on(t.id, t.totalPaise), unique().on(t.id, t.customerId),
+  index('ops_recent').on(sql`(${t.status} IN ('DELIVERED','CANCELLED'))`, t.createdAt.desc()),
+  index('ops_ready').on(t.readyAt),
+  index('ops_delivered').on(t.updatedAt).where(sql`${t.status}='DELIVERED'`),
   index('customer_orders').on(t.customerId, t.createdAt),
   index('ready_orders').on(t.restaurantId, t.readyAt).where(sql`${t.status} = 'READY'`),
 ]);
@@ -83,7 +86,7 @@ export const events = pgTable('order_events', {
   id: id(), orderId: uuid().notNull().references(() => orders.id),
   actorId: uuid().references(() => actors.id), kind: text().notNull(),
   previous: status(), current: status(), reason: text(), createdAt: now(),
-}, t => [index('order_history').on(t.orderId, t.createdAt)]);
+}, t => [index('ops_activity').on(t.createdAt), index('order_history').on(t.orderId, t.createdAt)]);
 
 export const offerState = pgEnum('offer_state', ['PENDING', 'ACCEPTED', 'EXPIRED', 'CANCELLED', 'COMPLETED']);
 // An accepted offer IS the assignment. One index excludes both kinds of live claim.
@@ -93,6 +96,8 @@ export const offers = pgTable('offers', {
   offeredAt: now(), expiresAt: time().notNull(), acceptedAt: time(), routeVersion: integer().notNull(),
 }, t => [
   uniqueIndex('one_live_claim').on(t.orderId).where(sql`${t.state} IN ('PENDING','ACCEPTED')`),
+  index('ops_first_offer').on(t.orderId,t.offeredAt),
+  index('ops_pending').on(t.expiresAt).where(sql`${t.state}='PENDING'`),
   index('rider_offers').on(t.riderId, t.state, t.expiresAt),
   unique().on(t.id, t.orderId), unique().on(t.id, t.riderId),
   check('offer_window', sql`${t.expiresAt} = ${t.offeredAt} + interval '30 seconds'`),
@@ -123,6 +128,8 @@ export const jobs = pgTable('dispatch_jobs', {
     OR (${t.kind} = 'EXPIRE' AND ${t.offerId} IS NOT NULL)`),
   check('lease_pair', sql`(${t.claimToken} IS NULL) = (${t.leaseUntil} IS NULL)`),
   uniqueIndex('one_dispatch').on(t.orderId).where(sql`${t.kind} = 'DISPATCH' AND ${t.finishedAt} IS NULL`),
+  index('ops_decisions').on(t.orderId,t.createdAt).where(sql`${t.kind}='DISPATCH'`),
+  index('ops_surge').on(t.createdAt).where(sql`${t.decision}->>'reason'='SURGE'`),
   index('jobs_due').on(t.dueAt).where(sql`${t.finishedAt} IS NULL`),
 ]);
 

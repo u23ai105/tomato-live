@@ -462,13 +462,28 @@ The brief leaves the creation body open. Require restaurant_id and dropoff coord
 
 **Evidence.** test/orders.integration.cjs sends 100 parallel HTTP retries and checks for one order and one event. It changes menu prices and verifies the original response remains stable. It also verifies cross-restaurant rejection, actor isolation, admin login and disabled evaluation access. This isolated retry test sets a later status directly. Separate lifecycle tests exercise the transition API.
 
+## 020 · How should the demo expose dispatch behavior?
+
+**23 December 2026 · Implemented recommendation B.** An interviewer should be able to see a reservation, the policy behind it and the eventual assignment. Customer tracking has a narrower authorization scope.
+
+| Option | Advantage | Cost or failure mode |
+| --- | --- | --- |
+| A. Replay a saved run | Predictable timing and no external dependencies | Cannot verify the current worker, GPS expiry or support tools |
+| B. Admin snapshot and an isolated HTTP driver | Real workers and constraints, one deployable, no second event store | Two-second polling can miss a short state. The driver holds synthetic owner tokens in memory. |
+| C. Stream every admin change through a separate projection | Lower latency for large operations teams | Requires persistent offsets, reconnection logic, projection repair and another service to operate |
+
+**Why B.** The company-wide view joins multiple orders, riders and jobs. A read-only repeatable-read transaction makes each overview internally consistent. A reconnect just takes a fresh snapshot. Keep the per-customer SSE path separate. Limit result sets, index the recent events, jobs, offers and timestamps, and record order history durably so a missed event can still be inspected. Indexes add storage and write work. If dashboard readers start delaying assignment, measure query plans and pool waits, then share a short-lived snapshot across admin sessions or move reporting to a read replica. The overview and a subsequently opened order can legitimately differ as work commits.
+
+**Failure modes.** Never mix simulator and evaluator riders. The dispatcher intentionally matches eligible actors within an environment. A shared evaluation database could send the evaluator's order to an unattended demo rider. Require a dedicated database, an explicit simulation flag and an admin token. The launcher adds its loopback session only in the test process. Ordinary deployment uses admin login. A stopped worker leaves orders in Queue, and a driver timeout marks the run failed. Recreate the disposable environment after failure. Lost map tiles hide road context while the rider and order lists remain usable. Accelerated coordinates test software behavior and cannot validate road travel accuracy.
+
+**Walkthrough question.** How can dispatch p95 stay low during a shortage? It only observes orders which received a first offer. Inspect the oldest READY wait in Queue alongside p95. Run `npm run test:burst` to demonstrate 100 orders waiting behind the first 200.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |
 | --- | --- | --- |
-
-| API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
-| Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
+| Deployment | Which eligible host can stay online at zero cost for the evaluation window? | Confirm account credits and expiry, spending limits, region, storage and recovery |
+| Public verification | What can be claimed on the submission? | Incognito docs, real HTTPS and SSE, remote simulator report and public Git history |
 
 ## What to capture for each decision
 

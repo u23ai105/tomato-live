@@ -1,0 +1,1 @@
+CREATE INDEX "ops_first_offer" ON "offers" USING btree ("order_id","offered_at");

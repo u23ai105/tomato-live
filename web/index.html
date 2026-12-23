@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#fff" />
+    <title>Tomato Live · Dispatch</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Ccircle cx='18' cy='20' r='15' fill='%23ef4336'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/ops/ui.css" />
+  </head>
+  <body>
+    <section id="login" hidden>
+      <form id="access" class="box">
+        <div class="brand"></div>
+        <h1>Operations sign in</h1>
+        <p>Use your Tomato administrator account.</p>
+        <label>Login<input name="login" required autocomplete="username" /></label>
+        <label
+          >Password<input type="password" name="password" required autocomplete="current-password"
+        /></label>
+        <button class="red">Sign in</button>
+        <p id="authError" role="alert"></p>
+        <a href="/docs">API documentation ↗</a>
+      </form>
+    </section>
+    <div id="console" hidden>
+      <header>
+        <div class="wrap top">
+          <div class="brand"></div>
+          <nav id="tabs"></nav>
+          <div class="tools">
+            <a href="/docs" target="_blank" rel="noopener" id="docs"></a
+            ><button id="logout" title="Sign out" aria-label="Sign out"></button>
+          </div>
+        </div>
+      </header>
+      <main class="wrap">
+        <div class="heading">
+          <div>
+            <h1 id="title"></h1>
+            <div class="meta"><span id="live"></span><span id="time"></span></div>
+          </div>
+          <button id="run" class="red"></button>
+        </div>
+        <div id="notice" role="alert" hidden></div>
+        <section id="overview">
+          <div id="metrics"></div>
+          <div class="split">
+            <section class="box mapBox">
+              <div class="bar">
+                <h2>Fleet map</h2>
+                <div class="maptools">
+                  <button id="locate" title="Fit fleet" aria-label="Fit fleet"></button
+                  ><button id="expand" title="Expand map" aria-label="Expand map"></button>
+                </div>
+              </div>
+              <div id="map"></div>
+              <div class="legend" id="legend"></div>
+            </section>
+            <section class="box events">
+              <div class="bar">
+                <h2>Live activity</h2>
+                <button id="pause" title="Pause feed" aria-label="Pause feed"></button>
+              </div>
+              <div id="feed"></div>
+            </section>
+          </div>
+        </section>
+        <section class="box" id="listing">
+          <div class="bar">
+            <h2 id="tableTitle"></h2>
+            <div class="filters">
+              <input id="find" type="search" placeholder="Search ID" aria-label="Search by ID" /><select
+                id="filter"
+                aria-label="Filter"
+              ></select
+              ><button id="all"></button>
+            </div>
+          </div>
+          <div class="scroll">
+            <table>
+              <thead id="columns"></thead>
+              <tbody id="rows"></tbody>
+            </table>
+          </div>
+        </section>
+        <section id="support" hidden></section>
+        <footer><span>Tomato Live · Operations</span><span id="stats"></span></footer>
+      </main>
+    </div>
+    <dialog id="modal">
+      <div class="bar">
+        <h2 id="modalTitle"></h2>
+        <button id="close" aria-label="Close dialog"></button>
+      </div>
+      <div id="panel"></div>
+    </dialog>
+    <div id="toast" hidden role="status"></div>
+    <script src="/ops/ui.js" defer></script>
+  </body>
+</html>

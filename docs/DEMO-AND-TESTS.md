@@ -2,6 +2,20 @@
 
 The local results below cover core dispatch, tracking, support and the three bonus features. Public deployment tests remain pending. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
 
+## Interactive walkthrough · 23 December 2026
+
+Run `npm run dashboard` and open [the disposable dashboard](http://127.0.0.1:3100/ops/). The first visit creates the city scenario. If a run has ended, click **Run simulation** to repeat it.
+
+1. **Show the live system.** Point to the delivery and idle markers. Pause the activity list briefly. The fleet keeps moving because only the list is paused. The charts accumulate samples as the page stays open.
+2. **Trace one decision.** Open an assigned order from Live activity. Read its search radius, demand, slots, skipped candidates and measured pickup distance. Show READY before RIDER_ASSIGNED in its timeline. The customer ETA includes preceding stops. See the Queue tab for outstanding searches and pending offers. An empty queue is normal when riders accept quickly.
+3. **Ask about the same order.** Click **Ask AI support**. Ask where the order is and why it is late. Show the tool name, observed status, routing mode and delay evidence. Ask again after pickup. Answers are timestamped snapshots. An external model can select a tool but cannot declare delivery.
+4. **Demonstrate capacity.** Finish the city run. Choose **Shared route**, then open the rider and an assigned order. Look for two pickups and two deliveries. Explain the database constraint and the locked rider counter. A pending offer reserves capacity before acceptance.
+5. **Demonstrate demand.** Finish the batch and choose **Demand surge**. Inspect an offered order with zero free slots nearby and a 5,000 m search radius. Use `npm run demo:dispatch` for the controlled comparison with expansion disabled.
+
+**Evidence from local runs.** The 62 unit and PostgreSQL tests passed. A normal city run delivered 20 orders. The Chrome regression used the early-finish control and completed 20 city, two batched and eight surge orders. It checked rider movement, a shared rider, expanded radius, both support tools offline, regular admin login, rejected cross-origin session creation and mobile width. A separate live browser request selected get_order_tracking through Groq in 555 ms end to end on the support endpoint. That is one observation.
+
+With the reporting indexes installed, a separate `npm run test:burst` completed all 300 orders with 100 riders and two workers in 6.326 seconds locally. The first 200 filled two slots per rider and 100 waited. First-wave p95 was 1,372 ms. Including capacity wait, p95 was 4,069 ms. Every order had one offer and no active reservations or unfinished jobs remained. This run used accelerated delivery, without dashboard traffic. It does not measure public deployment latency.
+
 ## Shared dispatch and surge walkthrough · 23 December 2026
 
 Use `npm run demo:dispatch` to repeat the same local shortage with immediate expansion disabled and enabled. The script drives the queue directly to isolate the search policy. It creates orders and performs acceptance, pickup and delivery over HTTP. Four READY orders have no riders within 3 km. The nearest rider is 3,801 metres away. Both riders have two free slots. No customer destinations are printed.

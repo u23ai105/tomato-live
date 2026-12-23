@@ -8,6 +8,12 @@ port=$(docker port "$container" 5432/tcp | cut -d: -f2)
 export TOMATO_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:$port/postgres"
 for attempt in {1..60}; do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
+    if [[ "${1:-}" == dashboard ]]; then
+      shift
+      DATABASE_URL="$TOMATO_TEST_DATABASE_URL" node dist/db/migrate.js
+      node --env-file-if-exists=.env test/dashboard.cjs "$@"
+      exit 0
+    fi
     if [[ "${1:-}" == support ]]; then
       shift
       DATABASE_URL="$TOMATO_TEST_DATABASE_URL" node dist/db/migrate.js

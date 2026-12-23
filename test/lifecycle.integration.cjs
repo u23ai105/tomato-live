@@ -10,6 +10,7 @@ process.env.DATABASE_URL = url;
 process.env.JWT_SECRET = randomBytes(32).toString('hex');
 process.env.PAYMENT_WEBHOOK_SECRET = randomBytes(32).toString('hex');
 process.env.ENABLE_EVAL = 'true';
+delete process.env.ENABLE_OPS_SIMULATION;
 delete process.env.GROQ_API_KEY; // Normal test runs never contact an external model.
 const pool = new Pool({ connectionString: url });
 const query = (text, ...params) => pool.query(text, params);
@@ -959,4 +960,36 @@ test('dispatch walkthrough compares the same shortage with immediate expansion o
     if(original===undefined) delete process.env.SURGE_ENABLED;
     else process.env.SURGE_ENABLED=original;
   }
+});
+
+test('operations requires admin, exposes consistent history and keeps simulation opt-in', async()=>{
+  const id = await place();
+  const path='/admin/ops';
+  assert.equal((await fetch(base+path)).status,401);
+  for (const actor of [buyer,rider,shop]) {
+    await inspect(path,actor,403);
+    await inspect(path+'/orders/'+id,actor,403);
+    await post(path+'/simulation',actor,{scenario:'city'},403);
+    await post(path+'/orders/'+id+'/ask',actor,{question:'Where is my order?'},403);
+  }
+  const data=await inspect(path,admin);
+  assert.equal(data.simulation.enabled,false);
+  assert.ok(data.orders.find(o=>o.id===id && o.status==='PLACED'));
+  assert.equal(data.metrics.online,0);
+  assert.ok(data.feed.some(e=>e.order_id===id));
+  const detail=await inspect(path+'/orders/'+id,admin);
+  assert.equal(detail.tracking.status,'PLACED');
+  assert.equal(detail.history.length,1);
+  assert.deepEqual(detail.stops,[]);
+  await inspect(path+'/orders/'+randomUUID(),admin,404);
+  await post(path+'/simulation',admin,{scenario:'city'},404);
+  await post(path+'/simulation/finish',admin,{},404);
+  await pay(event(id));
+  await change(id,shop,'ACCEPTED');
+  await change(id,shop,'READY');
+  const queued=(await inspect(path,admin)).queue.find(o=>o.id===id);
+  assert.equal(queued.attempts,0);
+  assert.equal(queued.rider_id,null);
+  await post(path+'/simulation',admin,{scenario:'unknown'},400);
+  await post(path+'/orders/'+id+'/ask',admin,{question:'Where is my order?'},404);
 });
