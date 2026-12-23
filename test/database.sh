@@ -10,6 +10,7 @@ for attempt in {1..60}; do
   if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
     node --test test/schema.integration.cjs
     node --test test/orders.integration.cjs
+    node --test test/lifecycle.integration.cjs
     exit 0
   fi
   sleep 1

@@ -9,7 +9,8 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "npm run build && node --env-file-if-exists=.env dist/db/migrate.js",
     "test:db": "npm run build && bash test/database.sh",
-    "admin:create": "npm run build && node --env-file-if-exists=.env dist/db/create-admin.js"
+    "admin:create": "npm run build && node --env-file-if-exists=.env dist/db/create-admin.js",
+    "pay:local": "node --env-file-if-exists=.env scripts/pay-local.cjs"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.15",

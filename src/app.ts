@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LifecycleController } from './lifecycle';
+import { PaymentsController } from './payments';
 import {
   ArgumentsHost, Catch, Controller, ExceptionFilter, Get, HttpException,
   HttpStatus, Module, ValidationPipe,
@@ -38,7 +40,7 @@ class ApiErrors implements ExceptionFilter {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, EvaluationController, OrdersController],
+  controllers: [HealthController, AuthController, EvaluationController, OrdersController, LifecycleController, PaymentsController],
   providers: [Database, Tokens, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

@@ -16,7 +16,7 @@ import { Database, evaluationEnabled } from './db/database';
 import { actors, creationKeys, events, menu, offers, orders, restaurants } from './db/schema';
 import { toPaise, toRupees } from './money';
 
-class OrderResponse {
+export class OrderResponse {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) restaurant_id!: string;
   @ApiProperty({ example: 249.99, description: 'INR' }) total!: number;
@@ -43,7 +43,7 @@ class CreateOrder {
   total?: number;
 }
 
-function view(row: typeof orders.$inferSelect) {
+export function view(row: typeof orders.$inferSelect) {
   return { id: row.id, restaurant_id: row.restaurantId, total: toRupees(row.totalPaise), status: row.status };
 }
 

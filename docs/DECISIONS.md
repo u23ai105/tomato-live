@@ -338,6 +338,8 @@ The contract requires POST /api/payments/webhook, payment.succeeded, an event ID
 
 **Verification pending.** Run fixtures with whitespace changes, malformed signatures, stale and future timestamps, an incorrect amount, a freshly signed duplicate, two IDs for one order, concurrent identical requests, a lost response and a forced rollback. Assert one successful payment effect and exactly one associated success audit record.
 
+**Implementation evidence for 012 and 013, 23 December.** In test/lifecycle.integration.cjs, 12 parallel signed requests for the same order produce one success and one success audit event. A forced audit failure rolls back the payment and allows the same event to succeed on retry. Forced queue failure leaves the order ACCEPTED, and eight READY attempts after recovery produce a single job. Concurrent pickup and cancellation have one winner. Tests use seeded offers until the worker and acceptance endpoint exist. A payment that needs refund review still requires human action. The demo provider does not execute refunds.
+
 ## 014 · How should AI support answer questions without inventing order facts?
 
 **Accepted 23 December 2026 · GroqCloud tool calling with local fallback and server-rendered answers**

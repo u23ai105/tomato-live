@@ -50,13 +50,36 @@ After migrating, set JWT_SECRET to a private random value of at least 32 bytes i
 
 Only evaluation customers ordering from evaluation restaurants can replace the entire items field with a positive numeric total in INR, such as `"total":249.99`. The API rejects mixed pricing, unknown fields and duplicate menu IDs. Disabling evaluation invalidates evaluation tokens while it remains disabled.
 
+## Payment and order walkthrough
+
+Set PAYMENT_WEBHOOK_SECRET in .env to an independent local secret before starting the API. Use disposable orders only. After building, run `npm run pay:local -- <order-uuid> 249.99` with the actual total returned at checkout. The helper signs the outgoing JSON bytes and sends them to loopback. Pass the printed event ID as a third argument to reproduce a replay.
+
+The mock provider sends `POST /api/payments/webhook` with JSON such as
+
+```json
+{"id":"evt_001","type":"payment.succeeded","data":{"order_id":"<order UUID>","amount":249.99}}
+```
+
+The X-Signature header is `t=<unix seconds>,v1=<hex digest>`. Compute HMAC-SHA256 over the timestamp, one dot and the exact request body bytes. Re-formatting JSON changes the signed bytes. A valid payment returns 200 and leaves the order PLACED. A bad signature or timestamp outside ±300 seconds returns 401. Amount mismatches return 400 and duplicate payments return 409.
+
+Call `POST /api/orders/{id}/status` using the appropriate bearer token and a JSON body such as `{"status":"ACCEPTED"}`.
+
+| Actor | Allowed change |
+| --- | --- |
+| Owning restaurant | Paid PLACED → ACCEPTED → READY |
+| Assigned rider | READY → PICKED_UP → DELIVERED |
+| Customer | PLACED → CANCELLED |
+| Owning restaurant or admin | Cancel through READY with a nonblank reason, e.g. `{"status":"CANCELLED","reason":"Kitchen closed"}` |
+
+READY persists a queue job. Until the dispatch worker is connected, manual API demos stop here. Rider transitions are tested using database fixtures for assignments. Paid cancellations and payments arriving after cancellation are flagged for refund review. The mock provider has no refund endpoint.
+
 ## Implementation status
 
 - Working locally — HTTP bootstrap, validation configuration, common error filter, liveness and OpenAPI.
 - Tested in isolation — worker polling, interruption during backoff and shutdown during a job. No queue adapter or standalone worker command yet.
 - Tested against PostgreSQL/PostGIS — schema, monetary representation, spatial search, concurrent claims, rollback and expiry checks.
-- Tested over HTTP — JWT login, evaluation actors, restaurant menus, order creation, idempotency and scoped reads.
-- Planned — payments, status transitions, location ingestion, dispatch, SSE, support tools, batching, surge handling, throttling and simulator.
+- Tested over HTTP — JWT login, evaluation actors, restaurant menus, order creation, idempotency, scoped reads, signed payments and status transitions.
+- Planned — location ingestion, dispatch, SSE, support tools, batching, surge handling, throttling and simulator.
 
 No live deployment yet. Keep private configuration in the ignored .env file.
 
@@ -71,3 +94,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex implemented the Drizzle schema, SQL migration, money conversion and PostgreSQL tests. A fresh migration test caught an incorrectly quoted PostGIS type in generated SQL. The migration was corrected and retested.
 
 23 December 2026 — Codex added JWT authentication, evaluation provisioning, menu pricing and order creation, then ran concurrent HTTP and database tests.
+
+23 December 2026 — Codex implemented the payment webhook, lifecycle transactions and local payment helper, and exercised concurrent transitions and rollback with PostgreSQL.

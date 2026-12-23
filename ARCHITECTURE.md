@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus and orders. The worker loop still needs a database adapter.
+The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus, orders, payment confirmation and queue insertion. The worker loop still needs a database adapter.
 
 ```mermaid
 flowchart LR
@@ -37,3 +37,9 @@ One database keeps order changes and queue writes atomic. Heavy GPS writes can c
 | quota_windows | Shared usage counters keyed by scope and time window. |
 
 Database checks alone cannot ensure every offer reserves a slot. A transaction must update counts and offers together. A 30-second window uses a single start timestamp for both bounds. Pass the timestamp explicitly for both columns. Check the database wall clock after lock acquisition. The SQL tests exercise these patterns directly, before integration into the API.
+
+## Concurrent order changes
+
+Both payment and status transactions lock the order first. A successful payment commits a payment row and an audit event. The restaurant separately checks for that row under the same lock. If cancellation arrives first, a later payment records refund review. If payment arrives first, cancellation flags that payment. Neither path reopens a cancelled order.
+
+READY inserts a dispatch job in the order transaction. An insert failure rolls the status back to ACCEPTED. Cancellation closes active work, clears leases and releases any live claim. Pickup and delivery operate on the assigned rider's stops and increment the route version. Other orders on the same route retain their slots. See [HTTP race tests](test/lifecycle.integration.cjs) for the failure injections and fixture boundaries.
