@@ -239,7 +239,7 @@ Riders already submit pings over HTTP. The tracking connection only has to carry
 
 ## 010 · How should we estimate arrival time?
 
-**23 December 2026 · Local estimates per remaining stop recommended · Awaiting selection**
+**Accepted 23 December 2026 · Local estimates per remaining stop**
 
 The brief requires a changing ETA. It does not specify a routing provider or promise live traffic. Keep nearest-rider selection based on pickup distance. Compute delivery ETA separately for each customer, including any earlier stops on a shared route.
 
@@ -249,11 +249,31 @@ The brief requires a changing ETA. It does not specify a routing provider or pro
 | B. Self-hosted [OSRM](https://project-osrm.org/docs/v5.24.0/api/) with A as fallback | Uses a road network for route length and duration. | Requires regional map preparation, updates and extra memory on A1. Outside the map or on timeout, fall back to A. No live traffic by default. |
 | C. Managed [traffic-aware routing](https://developers.google.com/maps/documentation/routes/config_trade_offs) with A as fallback | Can reflect current traffic where supported. | Sends coordinates externally and introduces billing, quota and network dependencies. Requires a separate cost and privacy decision. |
 
-**Recommendation.** Use A behind a replaceable travel-time function. For each leg to the customer's stop, multiply geographic distance by a configurable detour factor and divide by estimated speed in consistent units. Add remaining service time at intermediate stops. Use a default speed until enough valid pings arrive, then smooth plausible speed samples. Filter GPS jumps, avoid dividing by zero and flag extended stops. Assumptions must be calibrated against completed trips.
+**Selection.** The owner accepted A behind a replaceable travel-time function. For each leg to the customer's stop, multiply geographic distance by a configurable detour factor and divide by estimated speed in consistent units. Add remaining service time at intermediate stops. Use a default speed until enough valid pings arrive, then smooth plausible speed samples. Filter GPS jumps, avoid dividing by zero and flag extended stops. Assumptions must be calibrated against completed trips.
 
 **Example for testing.** Before pickup, 1 km to the restaurant plus 2 km to the customer at a hypothetical 1.25 detour factor and 18 km/h gives 12.5 minutes of travel. With two minutes remaining at pickup, the estimate is 870 seconds. Immediately after pickup at the restaurant, only 2 km remains, giving 500 seconds. These are fixture inputs, not measured city averages.
 
 **Failure handling and verification.** Refresh on valid pings, status changes and stop reordering. A timer must mark the location stale at 60 seconds even when no further ping arrives. Return no live ETA before assignment, on missing or stale GPS, or after cancellation. Return zero at delivery. For batches, include preceding stops without exposing their coordinates. Test detours, stationary riders, GPS jumps, the stale boundary and reconnects. Compare predictions with actual arrival times and report median and p95 absolute error separately for simulated and real trips if available.
+
+## 011 · How should we authenticate actors and authorize each request?
+
+**23 December 2026 · Locally issued access JWTs recommended · Awaiting selection**
+
+All options require four roles and [object-level authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/). A role determines which actions are possible. The authenticated actor's relationship to an order, rider or offer determines which records they may access.
+
+| Choice | Benefit | Cost or failure mode |
+| --- | --- | --- |
+| A. NestJS issues expiring access JWTs | Simple bearer-token flow for the API, simulator and exact evaluation response. No external identity service. | Users sign in again after expiry. A stolen token can remain valid until expiry unless we check revocation separately. |
+| B. Access JWTs and rotating refresh tokens | Long-lived dashboard sessions with shorter access-token lifetimes. | Requires secure refresh storage, rotation, replay detection and handling concurrent refreshes. Keep the evaluation response unchanged. |
+| C. Managed identity provider issuing JWTs | Outsources account sign-in and recovery. | Provider setup, quotas and test-user provisioning add dependencies. Our API still enforces order ownership and offer eligibility. |
+
+**Recommendation.** Choose A for this evaluation. Use a [NestJS authentication guard](https://docs.nestjs.com/security/authentication) by default. Validate the signature with a pinned algorithm, issuer, audience, subject, role and expiration per [JWT best practices](https://www.rfc-editor.org/rfc/rfc8725.html). Keep signing keys separate from payment secrets. Start with a one-hour access lifetime for evaluation actors and 15 minutes for admin sessions. End SSE streams at token expiry. Keep tokens out of URLs, logs and Git.
+
+**Scope.** Customers create orders under their authenticated ID, track their own orders and ask support about them. Restaurants act only on their own orders. Riders update their own locations, read their own offers and accept only an offer addressed to them for the specified order. Only the assigned rider can report pickup or delivery. Check these relationships again inside state-changing transactions. Admins have explicit operations permissions and a separate provisioned login. Cancellation policy remains a separate decision.
+
+**Exceptions.** Public docs remain accessible. Enable POST /api/eval/actors with a deployment flag, preserve the specified payload and response, validate counts, rate-limit abuse and never issue admin tokens there. The payment webhook verifies its own raw-body signature. Neither exception permits unauthenticated access to other routes.
+
+**Walkthrough and tests.** Give customer A the ID of customer B's order. Reject reads, tracking and support tool calls without disclosing the order. Try a mismatched rider path and offer, a restaurant from another order, admin escalation through actor creation, and an expired token on an open stream. Check missing or invalid credentials return 401, disallowed roles return 403 and out-of-scope resources return 404 with the same error envelope.
 
 ## Decisions to take next
 
