@@ -201,7 +201,7 @@ The evaluator's 100 riders pinging every five seconds average 20 writes per seco
 
 ## 008 · How should competing dispatch and acceptance requests coordinate?
 
-**23 December 2026 · Short row locks, conditional updates and constraints recommended · Awaiting selection**
+**Accepted 23 December 2026 · Option C, short row locks, conditional updates and constraints**
 
 Two workers may pick the same rider for different orders. A worker may also retry one order while an old offer expires. Queue locks protect jobs. The database must separately protect orders, offers and capacity across every API and worker process.
 
@@ -211,7 +211,7 @@ Two workers may pick the same rider for different orders. A worker may also retr
 | B. Optimistic version checks | Update only if the record still has the version read earlier. Works well with few conflicts. | During a rush, many workers may repeatedly select the same rider and retry. Recompute eligibility after a conflict and bound retries. |
 | C. Short row locks, guarded updates and constraints | Serialize competing changes to one order. Let PostgreSQL reject excess capacity and conflicting live claims even across processes. | More transition rules and migration tests. Consistent lock order and rollback handling are essential. |
 
-**Proposed refinement to the acceptance-only capacity check in 004.** Reserve a slot when issuing an offer. Otherwise 30 simultaneous orders could all offer the same rider a single remaining slot while nearby riders sit idle. Reservations can temporarily reduce utilization if a rider ignores offers. Never hold a database transaction open during the 30-second response window.
+**Selection supersedes the acceptance-only capacity check in 004.** Reserve a slot when issuing an offer. Otherwise 30 simultaneous orders could all offer the same rider a single remaining slot while nearby riders sit idle. Reservations can temporarily reduce utilization if a rider ignores offers. Never hold a database transaction open during the 30-second response window.
 
 1. Find candidates with PostGIS. In a short transaction, lock the order, verify READY and the current job claim, then conditionally increment the rider's reserved count only if reserved + active < capacity. On failure try the next eligible rider. Insert the pending offer and expiry job atomically with the reservation.
 2. On acceptance, lock the order, offer and rider in [consistent order](https://www.postgresql.org/docs/current/explicit-locking.html). Check ownership, current order state and the pending offer. After lock waits, transition only if expires_at > clock_timestamp(). Convert one reservation to one active assignment in the same transaction. Return the existing result on a replay by the same rider. A losing attempt cannot change capacity.
@@ -220,13 +220,30 @@ Two workers may pick the same rider for different orders. A worker may also retr
 
 **Walkthrough and verification.** Race duplicate jobs, different orders for the final slot, expiry against acceptance, duplicate releases and cancellation against acceptance. Hold the rider lock from second 29 through second 31 and verify the [database clock](https://www.postgresql.org/docs/current/functions-datetime.html) rejects the late claim. Assert both successful progress and zero violations using independent database connections. No tests have run yet.
 
+## 009 · How should customers receive live tracking updates?
+
+**23 December 2026 · Server-sent events recommended · Awaiting selection**
+
+Riders already submit pings over HTTP. The tracking connection only has to carry updates from the server to the customer. Both options satisfy the brief.
+
+| Choice | Advantage | Cost or failure mode |
+| --- | --- | --- |
+| A. [Server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events) at GET /api/orders/:id/track | Matches the supplied HTTP route and is easy to inspect with curl -N. One stream can deliver status, position and ETA. | Proxies can buffer events. Browser [EventSource](https://developer.mozilla.org/en-US/docs/Web/API/EventSource/EventSource) cannot set a custom bearer header. Use streaming fetch with explicit reconnect for the dashboard. |
+| B. [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API) | Two-way messaging and multiple subscriptions on one connection can help an interactive fleet dashboard. | Define message formats, authenticate each subscription and handle reconnects, resubscription and stale state. |
+
+**Recommendation.** Use A. Validate the bearer JWT and order ownership before opening the stream. Start with a current snapshot. Send timestamped updates with the latest known position, status and ETA when available. Mark stale data, withhold an unsupported ETA and stop disclosing rider movement at delivery or cancellation. Never include the other customer's destination on a batched route. Close at token expiry and require fresh authorization on reconnect.
+
+**Proposed delivery path.** Each API process maintains one dedicated PostgreSQL [LISTEN](https://www.postgresql.org/docs/current/sql-listen.html) connection. Use transactional notifications as hints to refresh current state for locally subscribed orders. Avoid a database connection per customer. Subscribe before fetching the snapshot and handle notifications received during the read. Refresh active subscriptions after listener recovery. Discard older revisions. A fresh snapshot restores the latest state after a gap without promising every historical GPS ping.
+
+**Walkthrough and tests.** Disable proxy buffering, send heartbeat comments and limit queued writes for slow clients. Test over the public HTTPS URL. Disconnect a customer, move the rider, change order status, then reconnect. Check the first snapshot, cross-customer denial, token expiry, batched-order privacy and termination after delivery. Restart the listener while the stream stays open and confirm state catches up.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |
 | --- | --- | --- |
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
-| Tracking and ETA | What events and estimates can we defend when a connection or GPS signal drops? | Authorized stream, reconnect test, location freshness and known-distance examples |
+| ETA | How should estimates account for pickup, batching and stale GPS? | Known-distance examples, route order and stale-location tests |
 | Payments and support | How do we verify raw events and keep tool calls scoped to the customer? | Forgery, duplicate event, amount mismatch, tool failure and cross-customer tests |
 | Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
 
