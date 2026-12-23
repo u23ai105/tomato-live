@@ -1,0 +1,76 @@
+# Tomato Live demo and verification plan
+
+This is a plan. No implementation or result is claimed yet. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
+
+## Workload and scoring
+
+| Scenario | Load | What it proves |
+| --- | --- | --- |
+| City average | 50,000 orders per day ≈ 0.58 orders/s | A baseline only. Lunch peaks and the active rider count are unspecified. |
+| Required simulator | 200 orders, 100 moving riders | At capacity two, all orders can fit simultaneously if all riders are eligible. |
+| Evaluation burst | 300 orders in 120 seconds = 2.5 orders/s on average | Test both evenly spaced and clustered READY events. Check correctness during the burst and after it drains. |
+| Rider pings | 100 riders every five seconds = 20 updates/s on average | Also send 100 synchronized pings. For N riders the mean is N/5 writes/s. |
+
+With 100 riders at capacity two and no completions, at most 200 orders can be assigned at once. If all 300 are READY and eligible, at least 100 must wait. Run once with deliveries paused to prove the limit, then release slots and verify waiting orders progress. Run again with continuous deliveries to measure throughput. Report READY-to-first-offer separately from human acceptance time. Separate orders with available riders from those blocked by capacity or distance.
+
+## Can the selected A1 host pass the evaluation?
+
+**Verification pending.** [Decision 002](DECISIONS.md) selects A1. The EC2 dry run checked launch permission. No API, capacity or uptime test has run yet. The tests below decide whether to keep the single-host deployment.
+
+1. Generate load from another machine. Run the 200-order simulator and the 300-order burst with two competing worker processes, five-second pings, open tracking streams and signed payments. Record p50, p95 and maximum READY-to-offer latency for eligible orders, stream lag, failures, oldest queued job age and successful assignments. Aim for p95 within two seconds as an internal target. The brief gives no exact percentile.
+2. Check memory, disk growth, database connections and CPU credit balance during repeated bursts and a longer run. A short burst can hide throttling. Avoid storing an unbounded ping history. Repeat with a slow support provider to confirm dispatch and tracking remain responsive.
+3. If memory or CPU pressure persists after tuning, compare a second VM for storage with the same load. Recheck remaining credit, network cost and recovery procedures before changing the deployment. Splitting processes across machines still leaves one database to recover.
+4. Keep AI inference off the 2 GiB host in the proposed design. Verify a tool-capable provider's quota and pricing before relying on it. Test tool authorization, missing facts, quota exhaustion and provider timeouts. A fallback must never fabricate an answer. Demonstrate successful tool calls separately.
+5. Verify the public URL from outside AWS, including after idle time and a reboot. Check that the worker resumes and that the database survives. Recheck the credit forecast through 31 January. Record failures and retest before claiming a pass.
+
+## Bonus checks
+
+- **Batching.** Give one rider two compatible orders. Record the shared stop sequence, compare it to two independent assignments, and show both customers only their own tracking data. Reject a third active order at capacity two.
+- **Surge.** Compare the same demand spike with the feature enabled and disabled. Measure waiting time and verify that the nearest eligible rider rule, radius and capacity still hold.
+- **Rate limiting.** Exercise abusive requests and ordinary five-second pings concurrently. Verify throttling and recovery without blocking the evaluator's shared IP or legitimate signed webhooks.
+
+## Contract checks
+
+| Area | Public entry point | Pass condition |
+| --- | --- | --- |
+| Setup | POST /api/eval/actors | With the deployment flag enabled, accept riders, restaurants, customers, near and rider_capacity. Verify IDs, role tokens and rider capacities. Disable the hook outside evaluation. |
+| Auth and validation | All protected routes | Test missing, invalid and expired JWTs, wrong role, wrong owner and malformed input. Check a single documented error format. Include admin access and denial cases. |
+| Creation | POST /api/orders | Race concurrent requests using one customer and Idempotency-Key. Check one durable order, stable id, status and total. Test changed payload and a different customer reusing the key. |
+| Payment | POST /api/payments/webhook | Sign the timestamp, dot and exact raw bytes. Reject bad signatures, byte changes, stale timestamps and invalid amounts. Concurrent replay must never repeat the payment effect. Test distinct event IDs for one payment. |
+| Lifecycle | POST /api/orders/:id/status and GET /api/orders/:id | Verify PLACED → ACCEPTED → READY → PICKED_UP → DELIVERED. Block unpaid acceptance, skipped states and unauthorized updates. Race cancellation with acceptance. |
+| Location | POST /api/riders/:id/location | Use known distances. Check nearest eligible choice, radius, stale or full riders, invalid coordinates and freshness immediately before and at 60 seconds of silence. |
+| Offers | GET /api/riders/:id/offers | Verify offers contain offer_id and order_id. Only the intended rider can see them. After 30 seconds without acceptance, check the next eligible rider receives an offer. |
+| Acceptance | POST /api/riders/:id/offers/:offerId/accept | Reject a late accept even if the timeout worker has stalled. Race acceptance with expiry and reassignment. Verify one winner and correct slot accounting. |
+| Realtime | GET /api/orders/:id/track if SSE is chosen, otherwise documented WebSocket | Only the owning customer can track. Move the rider toward pickup and delivery, verify locations, state changes and ETA updates. Disconnect, reconnect and compare with the current order. |
+| Support | POST /api/support/ask | Ask both required questions. Check the actual tool results against order records. Verify unknown causes stay unknown, ops classification has evidence, and a prompt cannot expose another customer's data. |
+| Public deployment | /docs and full API flow | Open from a clean session, provision actors and complete an order using the public URL. Check streaming through the public proxy and repeat after a restart. |
+
+## Race tests that can catch false passes
+
+- **One order, multiple workers.** Deliver duplicate READY jobs concurrently. Inspect live offers, durable assignments and rider slots. A losing attempt must leave no extra slot consumed.
+- **One rider, multiple orders.** Start with one remaining slot. Synchronize competing transactions on different orders. Exactly one may consume the slot. Locking each order alone cannot enforce this.
+- **Expiry boundary.** Delay the timeout consumer. Try an accept just before expiry, at expiry and after expiry on separate fixtures. Repeat with the consumer racing the request. Compare outcomes against the chosen authoritative clock.
+- **Crash recovery.** Stop a worker before its first write and after committing an offer but before acknowledging work. Restart and inspect retries, missing offers and duplicate side effects.
+- **Release exactly once.** Repeat a terminal transition and verify the rider regains only the capacity actually used. Check waiting orders progress after a slot is released.
+- **Avoid a vacuous pass.** Assert successful assignments and completions as well as zero violations. Check committed history for transient violations that a final snapshot could hide. Use independent clients and real backing services.
+
+## Proposed 20-minute walkthrough
+
+| Time | Show | Explain |
+| --- | --- | --- |
+| 0–3 min | Public docs, actor setup, duplicate order requests | Identity, access control and retry semantics |
+| 3–6 min | Unpaid acceptance failure, forged webhook, valid payment and replay | Raw bytes, authenticity, amount checks and idempotency |
+| 6–11 min | READY while worker is paused, restart, nearest offer, timeout and late acceptance | Durability, retries and the exact point an offer becomes invalid |
+| 11–15 min | Last-slot race and burst report | How two distinct invariants hold, what queues up and how recovery works |
+| 15–18 min | Live movement, ETA, pickup, delivery and support answers | Data freshness, privacy and the evidence used for each answer |
+| 18–20 min | Logs, failure recovery and a measured limitation | What failed in testing, what changed and what would justify a redesign |
+
+## Submission checks
+
+The [published rules](https://acciojob.com/aiopen/rules) say 26 December 2026 at 11:59 PM. Both Round 2 emails say 27 December at 11:59 PM. Plan against the earlier date and check the participant dashboard before submitting. The launch email says the walkthrough invitation arrives within 24 hours of submission and gives a 48-hour window to complete it. Submission alone does not qualify for ranking.
+
+- Create the public repository after the unlock. Keep genuine commits from work on each of the five days. Never backdate work.
+- Check tracked files and history for secrets. Configure the specified evaluation webhook secret only in the deployment environment. Use placeholders in .env.example and disposable test actors in documentation.
+- README.md needs setup, test access, feature status, AI usage log and public API instructions. ARCHITECTURE.md needs the implemented diagram, data model, trade-offs and failure handling.
+- Verify public access without a developer session. Confirm hosting, data retention and service availability through 31 January 2027.
+- Write the three-line summary within 600 characters from measured results. Rehearse the walkthrough and verify any personal attestation before submitting.
