@@ -9,6 +9,7 @@ With Node.js 22.12+ and Docker running, use `npm ci` then `npm run simulate`. Th
 | Command | Scenario |
 | --- | --- |
 | `npm run simulate -- --orders 300 --seconds 120` | Spread arrivals over two minutes, then drain outstanding deliveries |
+| `npm run demo:dispatch` | Compare identical rider shortages with surge expansion off and on, and see the two resulting shared routes |
 | `npm run test:burst` | Hold deliveries at capacity, verify 100 waiting orders, then release slots |
 | `npm run test:db` | Database constraints, HTTP races, real 30-second expiry, tracking and rate limits |
 | `npm run test:proxy` | Local HTTPS through Docker Desktop Nginx with a temporary certificate and reduced edge limit |
@@ -88,7 +89,7 @@ READY persists a queue job. Paid cancellations and payments arriving after cance
 
 ## Dispatch walkthrough
 
-Run `npm run worker` in a second terminal after building and migrating. The API and worker must share DATABASE_URL. Set DISPATCH_RADIUS_METERS to the maximum pickup distance (default 3000). Start more worker processes with the same command to exercise competing claims.
+Run `npm run worker` in a second terminal after building and migrating. The API and worker must share DATABASE_URL. Set DISPATCH_RADIUS_METERS to the service ceiling (default 5000 metres). Both search radii respect this ceiling. Start more worker processes with the same command to exercise competing claims.
 
 1. Using the rider token, send `POST /api/riders/{id}/location` with `{"lat":21.17,"lng":72.83}` every five seconds. Optional sampled_at accepts ISO timestamps with a timezone. Older samples, repeats and samples more than five seconds ahead return updated=false. The database uses server receipt time for presence and excludes riders silent for 60 seconds.
 2. Create, pay, accept and mark an order READY at a restaurant near the rider. Poll `GET /api/riders/{id}/offers` with the rider token. The offers array contains offer_id and order_id.
@@ -96,6 +97,15 @@ Run `npm run worker` in a second terminal after building and migrating. The API 
 4. With the assigned rider token, post PICKED_UP and then DELIVERED to the order status endpoint. The rider slot becomes free after delivery.
 
 Run `npm run test:burst` with Docker for an isolated local 300-order stress test with 100 moving riders, signed payments, two workers and two waves of deliveries. The test inspects the database for invariant violations. It uses a separate temporary database and never needs deployment credentials.
+
+## Batching and surge demo
+
+Run `npm run demo:dispatch` with Docker. Four paid orders become READY together. The only two riders are about 3.8 and 4.2 km from pickup. The demo repeats the shortage with immediate expansion disabled and enabled. It prints the search decision, READY-to-offer timings and each rider’s stop sequence, then completes both shared routes. See [measured results](docs/DEMO-AND-TESTS.md).
+
+- Dispatch normally checks 3 km. When waiting demand exceeds fresh free slots in that area, it immediately checks up to 5 km. Otherwise an unsuccessful search expands on retry after two seconds. Set SURGE_ENABLED=false to disable immediate expansion. The nearest eligible rider still wins. Prices and capacity never change.
+- A second order must fit a shared route. BATCH_MAX_EXTRA_SECONDS defaults to 300 per customer relative to a solo trip. The worker checks provisional compatibility and acceptance recomputes the route. An incompatible second acceptance returns 409, releases its slot and requeues the order.
+- A rider can read `GET /api/riders/{id}/route` for route_version and stops in travel order. Stops include order_id, kind, lat and lng. Refresh after assignment, cancellation and stop completion. The sequence guides travel. Status updates still validate each order independently.
+- An admin can read `GET /api/admin/dispatch/{orderId}` for the latest recorded decision, attempts, demand, free slots, radius in metres, pickup distance and number of skipped candidates. The decision is available after the first completed search. The required offers and customer tracking responses do not expose the shared route.
 
 ## Live tracking
 
@@ -154,7 +164,7 @@ These are demo thresholds. Exceeding one flags the observed stage for investigat
 - Tested locally — SSE tracking, route-aware ETA, proxy and API limits, 200-order simulator.
 - Tested locally — customer support tools, local intent model, admin delay report and simulated Groq failure cases.
 - Verified with live Groq — [three tool calls](docs/DEMO-AND-TESTS.md) on one synthetic order using the local API.
-- Planned — detour-optimized batching and surge handling.
+- Tested locally — two-order route planning across restaurants, detour and deadline checks, surge-aware radius expansion and route following in the simulator.
 
 No live deployment yet. Keep private configuration in the ignored .env file.
 
@@ -177,3 +187,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex implemented the SSE gateway, ETA calculations, rate limits, Nginx example and simulator. It exercised local stream recovery, capacity, privacy and proxy behavior.
 
 23 December 2026 — Codex implemented support routing, tool execution, operations reporting and the support demo. Tests caught and corrected negation handling and timestamp conversion.
+
+23 December 2026 — Codex implemented shared-route enumeration, localized surge handling, rider and admin inspection endpoints and the dispatch walkthrough. The simulator now follows assigned stops and counts shared-route plans.

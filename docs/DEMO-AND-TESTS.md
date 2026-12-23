@@ -1,6 +1,26 @@
 # Tomato Live demo and verification plan
 
-The local results below cover core dispatch. The live evaluation and bonus checks remain planned. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
+The local results below cover core dispatch, tracking, support and the three bonus features. Public deployment tests remain pending. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
+
+## Shared dispatch and surge walkthrough · 23 December 2026
+
+Use `npm run demo:dispatch` to repeat the same local shortage with immediate expansion disabled and enabled. The script drives the queue directly to isolate the search policy. It creates orders and performs acceptance, pickup and delivery over HTTP. Four READY orders have no riders within 3 km. The nearest rider is 3,801 metres away. Both riders have two free slots. No customer destinations are printed.
+
+| Local run | First search | First offer p95 | Outcome |
+| --- | --- | ---: | --- |
+| Immediate expansion off | 3 km, retry after two seconds | 2,285 ms | Four offers and two shared routes |
+| Immediate expansion on | 5 km immediately | 59 ms | Four offers and two shared routes |
+
+This is one small controlled run. The full 61-test regression suite passed, with a repeat measurement of 2,175 ms versus 48 ms. The baseline includes the scheduled retry and test harness wait. Each shared route has two pickups followed by two drop-offs. At identical pickup coordinates, stable order IDs can change the pickup tie-break across runs. An additional test uses distinct restaurants. The local service cap test verifies that a 3 km ceiling prevents a 3.8 km assignment even during surge.
+
+The simulator now follows the rider route endpoint, checks each pickup before delivery and requires the last two open stops on a shared route to be deliveries. Counts refer to shared plans produced on acceptance, which can include replanning a route with an order already aboard.
+
+| Command | Delivered | Shared plans | Completed SSE streams | Total elapsed |
+| --- | ---: | ---: | ---: | ---: |
+| `npm run simulate` | 200 | 100 | 200 | 10.72 s |
+| `npm run simulate -- --orders 300 --seconds 120` | 300 | 149 | 300 | 130.18 s |
+
+Both used 100 riders, two worker processes and disposable PostGIS. Peak active load was two. No duplicate assignments, remaining slots, unfinished jobs or open route stops were observed. The sustained run included 27 GPS rounds, 3,810 SSE messages and 587 position changes across customer streams. Deliveries drained after the 120-second arrival period. In the separate capacity test with no SSE, first-wave READY-to-offer p95 was 1,332 ms and overall p95 was 3,673 ms including 100 orders waiting for capacity.
 
 ## AI support walkthrough · 23 December 2026
 

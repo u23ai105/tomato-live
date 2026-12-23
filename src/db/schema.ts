@@ -116,7 +116,7 @@ export const jobs = pgTable('dispatch_jobs', {
   id: id(), orderId: uuid().notNull().references(() => orders.id),
   offerId: uuid().unique(), kind: text().notNull(), dueAt: now(), createdAt: now(),
   leaseUntil: time(), claimToken: uuid(), attempts: integer().notNull().default(0),
-  lastError: text(), finishedAt: time(),
+  lastError: text(), finishedAt: time(), decision: jsonb(),
 }, t => [
   foreignKey({ columns: [t.offerId, t.orderId], foreignColumns: [offers.id, offers.orderId] }),
   check('job_target', sql`(${t.kind} = 'DISPATCH' AND ${t.offerId} IS NULL)

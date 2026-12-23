@@ -1,3 +1,4 @@
+import { planPair, saveRoute } from './routes';
 import { Limit } from '../limits';
 import {
   Body, ConflictException, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post,
@@ -61,25 +62,59 @@ export class RidersController {
     return { offers: result.rows };
   }
 
+  @Get('route') @Roles('rider')
+  @ApiOkResponse({ description: 'Current route version and pending stops in recommended travel order.' })
+  async route(@Actor() actor: Principal, @Param('id', ParseUUIDPipe) id: string) {
+    checkOwner(actor,id);
+    const result = await this.database.db.execute(sql`
+      SELECT r.route_version,coalesce(json_agg(json_build_object(
+        'order_id',f.order_id,'kind',rs.kind,'lat',ST_Y(dest.pt::geometry),'lng',ST_X(dest.pt::geometry)
+      ) ORDER BY rs.sequence) FILTER (WHERE f.id IS NOT NULL),'[]') stops
+      FROM riders r LEFT JOIN route_stops rs ON rs.rider_id=r.id AND rs.completed_at IS NULL
+      LEFT JOIN offers f ON f.id=rs.offer_id AND f.state='ACCEPTED'
+      LEFT JOIN orders o ON o.id=f.order_id LEFT JOIN restaurants s ON s.id=o.restaurant_id
+      CROSS JOIN LATERAL (SELECT CASE WHEN rs.kind='PICKUP' THEN s.pickup ELSE o.dropoff END pt) dest
+      WHERE r.id=${id} GROUP BY r.id`);
+    return result.rows[0];
+  }
+
   @Post('offers/:offerId/accept') @Roles('rider') @HttpCode(200) @ApiOkResponse({ type: Offer })
   @Limit('accept')
   async accept(@Actor() actor: Principal, @Param('id', ParseUUIDPipe) id: string,
     @Param('offerId', ParseUUIDPipe) offerId: string) {
     checkOwner(actor, id);
-    return this.database.db.transaction(async tx => {
-      // First look up the immutable owner and order. Lock in the same order as cancellation.
-      const target = (await tx.execute<{order_id: string; status: string}>(sql`
-        SELECT o.id AS order_id,o.status FROM orders o JOIN offers f ON f.order_id=o.id
-        WHERE f.id=${offerId} AND f.rider_id=${id} FOR UPDATE OF o`)).rows[0];
+    const result = await this.database.db.transaction(async tx => {
+      // Lock both orders in the same order even when two offers are accepted concurrently.
+      const affected = await tx.execute<{order_id:string; status:string}>(sql`
+        SELECT o.id order_id,o.status FROM orders o
+        WHERE o.id IN (SELECT order_id FROM offers WHERE rider_id=${id}
+          AND (id=${offerId} OR state IN ('PENDING','ACCEPTED')))
+        ORDER BY o.id FOR UPDATE OF o`);
+      const offer = (await tx.execute<{state:string;order_id:string}>(sql`
+        SELECT state,order_id FROM offers WHERE id=${offerId} AND rider_id=${id} FOR UPDATE`)).rows[0];
+      const target = affected.rows.find(o => o.order_id===offer?.order_id);
       if (!target) throw new NotFoundException();
-      const offer = (await tx.execute<{state: string}>(sql`
-        SELECT state FROM offers WHERE id=${offerId} AND rider_id=${id} FOR UPDATE`)).rows[0];
       const receipt = { offer_id: offerId, order_id: target.order_id };
       if (offer.state === 'ACCEPTED' || offer.state === 'COMPLETED') return receipt;
       if (target.status !== 'READY' || offer.state !== 'PENDING') {
         throw new ConflictException('Offer no longer available');
       }
-      await tx.execute(sql`SELECT id FROM riders WHERE id=${id} FOR UPDATE`);
+      const rider = (await tx.execute<{active:number}>(sql`
+        SELECT active FROM riders WHERE id=${id} FOR UPDATE`)).rows[0];
+      // Recompute on every acceptance, even with the same version, since GPS can move.
+      const pair = rider.active ? await planPair(tx,id,target.order_id,false) : null;
+      if (rider.active && !pair) {
+        const cancelled = await tx.execute(sql`UPDATE offers SET state='CANCELLED'
+          WHERE id=${offerId} AND state='PENDING' AND expires_at>clock_timestamp()`);
+        if (!cancelled.rowCount) throw new ConflictException('Offer expired');
+        await tx.execute(sql`UPDATE riders SET reserved=reserved-1 WHERE id=${id}`);
+        await tx.execute(sql`UPDATE dispatch_jobs SET finished_at=clock_timestamp(),
+          lease_until=NULL,claim_token=NULL WHERE offer_id=${offerId} AND finished_at IS NULL`);
+        await tx.execute(sql`INSERT INTO dispatch_jobs(kind,order_id) VALUES ('DISPATCH',${target.order_id})`);
+        await tx.execute(sql`INSERT INTO order_events(order_id,actor_id,kind)
+          VALUES (${target.order_id},${id},'ROUTE_REJECTED')`);
+        return null; // Commit the release and retry before sending HTTP 409.
+      }
       const accepted = await tx.execute(sql`
         WITH instant AS (SELECT clock_timestamp() AS t)
         UPDATE offers f SET state='ACCEPTED',accepted_at=t
@@ -91,20 +126,19 @@ export class RidersController {
         UPDATE riders SET reserved=reserved-1,active=active+1,route_version=route_version+1
         WHERE id=${id} AND reserved>0 AND active<capacity`);
       if (!slot.rowCount) throw new ConflictException('No reserved slot');
-      // Append to the currently locked route. Shared-route optimization is a separate policy.
-      await tx.execute(sql`
-        WITH tail AS (
-          SELECT coalesce(max(sequence),0) AS last FROM route_stops
-          WHERE rider_id=${id} AND completed_at IS NULL
-        )
-        INSERT INTO route_stops (rider_id,offer_id,kind,sequence)
-        SELECT ${id},${offerId},kind,last+offset_num FROM tail CROSS JOIN
-          (VALUES ('PICKUP',1),('DROPOFF',2)) AS additions(kind,offset_num)`);
+      await saveRoute(tx,id,pair?.stops ?? [
+        {order:target.order_id,kind:'PICKUP'}, {order:target.order_id,kind:'DROPOFF'},
+      ]);
+      if (pair) await tx.execute(sql`
+        INSERT INTO order_events(order_id,actor_id,kind,reason)
+        VALUES (${target.order_id},${id},'BATCH_PLANNED',${'Max extra seconds '+pair.extra})`);
       await tx.execute(sql`UPDATE dispatch_jobs SET finished_at=clock_timestamp(),
         lease_until=NULL,claim_token=NULL WHERE offer_id=${offerId} AND finished_at IS NULL`);
       await tx.execute(sql`INSERT INTO order_events(order_id,actor_id,kind)
         VALUES (${target.order_id},${id},'RIDER_ASSIGNED')`);
       return receipt;
     });
+    if (!result) throw new ConflictException('Route changed. Order requeued.');
+    return result;
   }
 }

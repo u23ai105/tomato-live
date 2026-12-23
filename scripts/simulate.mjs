@@ -30,7 +30,8 @@ export async function simulate(base, secret, args = process.argv.slice(2)) {
   const cancel = new AbortController();
   let requests = 0, messages = 0, movements = 0, peak = 0, rounds = 0, finished = 0, failure;
   const states = new Map(), assignments = new Map(), listeners = [];
-  const active = new Map();
+  const active = new Map(), routes = new Map();
+  let batches = 0;
   const api = async (path, actor, data, headers={}) => {
     requests++;
     const res = await fetch(new URL('/api'+path,url), {
@@ -67,8 +68,8 @@ export async function simulate(base, secret, args = process.argv.slice(2)) {
   };
   const gps = async () => {
     await parallel(riders,20,async (r,i) => {
-      const orders = active.get(r.id) ?? [];
-      const position = orders.some(o=>o.picked) ? dropoff : orders.length ? near :
+      const next = routes.get(r.id)?.[0];
+      const position = next ? {lat:next.lat,lng:next.lng} :
         { lat:near.lat-0.00001*(1+i%10),lng:near.lng+0.00001*(1+Math.floor(i/10)+rounds%4) };
       await api('/riders/'+r.id+'/location',r,position);
     });
@@ -107,9 +108,14 @@ export async function simulate(base, secret, args = process.argv.slice(2)) {
         nextPing+=5000;
         await parallel(riders,12,async rider => {
           const load = active.get(rider.id) ?? [];
-          // Complete dropoffs before collecting new orders at the next pickup.
-          const dropping = load.some(o=>o.picked);
-          for (const item of load.filter(o=>o.picked===dropping)) {
+          // Service consecutive stops at this point in the planner's order.
+          const stops = routes.get(rider.id) ?? [];
+          const point = stops[0];
+          while (stops.length && stops[0].lat===point.lat && stops[0].lng===point.lng) {
+            const stop = stops.shift();
+            const item = load.find(o=>o.id===stop.order_id);
+            const dropping = stop.kind==='DROPOFF';
+            assert.ok(item && item.picked===dropping,'Invalid pickup/dropoff sequence');
             const status = dropping?'DELIVERED':'PICKED_UP';
             const result = await change(item.id,rider,status);
             assert.equal(result.status,status);
@@ -134,6 +140,18 @@ export async function simulate(base, secret, args = process.argv.slice(2)) {
           peak=Math.max(peak,load.length);
           assert.ok(load.length<=rider.capacity,'Capacity exceeded');
         }
+        if (offers.length) {
+          const {stops} = await api('/riders/'+rider.id+'/route',rider);
+          routes.set(rider.id,stops);
+          for (const item of load) {
+            const kinds=stops.filter(s=>s.order_id===item.id).map(s=>s.kind);
+            assert.deepEqual(kinds,item.picked?['DROPOFF']:['PICKUP','DROPOFF']);
+          }
+          if (load.length===2) {
+            assert.deepEqual(stops.slice(-2).map(s=>s.kind),['DROPOFF','DROPOFF']);
+            batches++;
+          }
+        }
       });
       if (delivered<count) await wait(Math.max(0,1000-(performance.now()-tick)));
     }
@@ -143,7 +161,7 @@ export async function simulate(base, secret, args = process.argv.slice(2)) {
     assert.equal(assignments.size,count);
     assert.equal([...states.values()].filter(s=>s==='DELIVERED').length,count);
     if (streams) assert.ok(movements>0,'No live movement observed');
-    console.log(JSON.stringify({orders:count,riders:fleet,delivered,peak,ping_rounds:rounds,
+    console.log(JSON.stringify({orders:count,riders:fleet,delivered,peak,batches,ping_rounds:rounds,
       streams_finished:finished,messages,movements,requests,elapsed_s:+((performance.now()-start)/1000).toFixed(2)}));
   } finally {
     cancel.abort();

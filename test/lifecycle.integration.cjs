@@ -476,7 +476,7 @@ test('shared route ETA includes earlier stops without leaking another customer d
   const a = await snapshots(first);
   const b = await snapshots(second,stranger);
   const one = await a.next(), two = await b.next();
-  assert.equal(one.eta_seconds,120);
+  assert.equal(one.eta_seconds,240);
   assert.ok(two.eta_seconds>=300);
   assert.ok(!JSON.stringify(one).includes(second) && !JSON.stringify(one).includes(String(farther.lat)));
   assert.ok(!JSON.stringify(two).includes(first));
@@ -749,4 +749,214 @@ test('support tool failure returns 503 without an invented answer',async t=>{
   const result=await ask(await place(),where,buyer,503);
   assert.equal(result.error.message,'Order data unavailable');
   assert.equal(result.answer,undefined);
+});
+
+async function readyAt(dropoff,restaurant=shop) {
+  const id = (await post('/orders',buyer,{
+    restaurant_id:restaurant.id, dropoff, total:249.99,
+  },201,{'Idempotency-Key':randomUUID()})).id;
+  await pay(event(id));
+  await change(id,restaurant,'ACCEPTED');
+  await change(id,restaurant,'READY');
+  return id;
+}
+
+async function inspect(path,actor,expected=200) {
+  const reply=await fetch(base+path,{headers:{Authorization:'Bearer '+actor.token}});
+  assert.equal(reply.status,expected);
+  return reply.json();
+}
+const route = () => inspect('/riders/'+rider.id+'/route',rider);
+const report = async id => (await inspect('/admin/dispatch/'+id,admin)).decision;
+const north = metres => ({...near,lat:near.lat+metres/110700});
+
+test('surge reaches a rider at 3.8 km immediately, never offers beyond 5 km, and honors the service cap',async()=>{
+  await ping(rider,north(3800));
+  await ping(otherRider,north(5300));
+  const id=await ready();
+  const original=process.env.DISPATCH_RADIUS_METERS;
+  try {
+    process.env.DISPATCH_RADIUS_METERS='3000';
+    await queue().processNext();
+    const limited=await report(id);
+    assert.equal(limited.reason,'SURGE');
+    assert.equal(limited.radius,3000);
+    assert.equal(limited.outcome,'WAITING');
+    await cancel(id);
+  } finally {
+    if(original===undefined) delete process.env.DISPATCH_RADIUS_METERS;
+    else process.env.DISPATCH_RADIUS_METERS=original;
+  }
+  const next=await ready();
+  await queue().processNext();
+  const d=await report(next);
+  assert.equal(d.slots,0);
+  assert.equal(d.demand,1);
+  assert.equal(d.reason,'SURGE');
+  assert.equal(d.radius,5000);
+  assert.ok(d.pickup_metres>3700 && d.pickup_metres<3900);
+  assert.equal((await list(rider))[0].order_id,next);
+  await inspect('/admin/dispatch/'+next,buyer,403);
+  await cancel(next);
+  await ping(rider,north(5100));
+  const outside=await ready();
+  await queue().processNext();
+  assert.equal((await report(outside)).outcome,'WAITING');
+  assert.deepEqual(await list(otherRider),[]);
+  await cancel(outside);
+});
+
+test('surge never bypasses closer capacity-one rider and reservations consume the local slot',async()=>{
+  await query('UPDATE riders SET capacity=1 WHERE id=$1',rider.id);
+  await ping(rider,north(1200));
+  await ping(otherRider,north(3800));
+  const first=await ready(), second=await ready();
+  await queue().processNext();
+  assert.equal((await report(first)).reason,'SURGE');
+  assert.equal((await list(rider))[0].order_id,first);
+  await queue().processNext();
+  assert.equal((await report(second)).slots,0);
+  assert.equal((await list(otherRider))[0].order_id,second);
+  await cancel(first);
+  await cancel(second);
+});
+
+test('opposite destinations exclude a nearby reserved rider and expand on the next scheduled retry',async()=>{
+  await ping(rider);
+  await ping(otherRider,north(3800));
+  const first=await readyAt(north(2000));
+  await queue().processNext();
+  const second=await readyAt(north(-2000));
+  await queue().processNext();
+  const skipped=await report(second);
+  assert.equal(skipped.reason,'LOCAL');
+  assert.equal(skipped.skipped,1);
+  assert.equal(skipped.outcome,'WAITING');
+  assert.equal((await slots()).reserved,1);
+  await wait(2050);
+  await queue().processNext();
+  assert.equal((await report(second)).reason,'RETRY');
+  assert.equal((await list(otherRider))[0].order_id,second);
+  await cancel(first);
+  await cancel(second);
+});
+
+test('route recomputation preserves a completed pickup and exposes stops only to the assigned rider',async()=>{
+  await ping(rider);
+  const first=await readyAt(north(800));
+  await queue().processNext();
+  await accept(rider,(await list(rider))[0].offer_id);
+  const second=await readyAt(north(1000),otherShop);
+  await queue().processNext();
+  assert.equal((await report(second)).outcome,'SHARED_CANDIDATE');
+  await change(first,rider,'PICKED_UP');
+  await accept(rider,(await list(rider))[0].offer_id);
+  const current=await route();
+  assert.equal(current.route_version,3);
+  assert.deepEqual(current.stops.map(s=>[s.kind,s.order_id]),[
+    ['PICKUP',second],['DROPOFF',first],['DROPOFF',second],
+  ]);
+  await inspect('/riders/'+rider.id+'/route',otherRider,404);
+  await inspect('/riders/'+rider.id+'/route',buyer,403);
+  await change(second,rider,'PICKED_UP');
+  await change(first,rider,'DELIVERED');
+  assert.equal((await route()).stops[0].order_id,second);
+  await change(second,rider,'DELIVERED');
+  assert.deepEqual((await route()).stops,[]);
+  assert.equal((await query('SELECT * FROM route_stops WHERE rider_id=$1 AND completed_at IS NOT NULL',rider.id)).rowCount,4);
+});
+
+test('infeasible acceptance after GPS movement releases once and sends the job to another rider',async()=>{
+  await ping(rider);
+  const first=await readyAt(north(2000));
+  await queue().processNext();
+  await accept(rider,(await list(rider))[0].offer_id);
+  const second=await readyAt(north(2000));
+  await queue().processNext();
+  const [pending]=await list(rider);
+  await change(first,rider,'PICKED_UP');
+  await ping(rider,north(2000));
+  await Promise.all([1,2].map(()=>accept(rider,pending.offer_id,409)));
+  assert.deepEqual(await slots(),{active:1,reserved:0});
+  assert.equal((await query('SELECT * FROM dispatch_jobs WHERE order_id=$1 AND finished_at IS NULL',second)).rowCount,1);
+  await ping(otherRider,farther);
+  await queue().processNext();
+  assert.equal((await list(otherRider))[0].order_id,second);
+  await change(first,rider,'DELIVERED');
+  await cancel(second);
+});
+
+test('two different restaurants share pickup legs and a promise can rule a batch out',async()=>{
+  const {restaurants:[partner]}=await post('/eval/actors',null,
+    {customers:0,restaurants:1,riders:0,near:north(250),rider_capacity:2},201);
+  await ping(rider);
+  await ping(otherRider,north(1500));
+  const first=await readyAt(north(900));
+  await queue().processNext();
+  await accept(rider,(await list(rider))[0].offer_id);
+  const second=await readyAt(north(1050),partner);
+  await queue().processNext();
+  await accept(rider,(await list(rider))[0].offer_id);
+  const pair=await route();
+  assert.deepEqual(pair.stops.map(s=>s.kind),['PICKUP','PICKUP','DROPOFF','DROPOFF']);
+  assert.equal(pair.stops[0].order_id,first);
+  assert.equal(pair.stops[1].order_id,second);
+  await change(second,partner,'CANCELLED',200,'Kitchen closed');
+  assert.deepEqual((await route()).stops.map(s=>s.order_id),[first,first]);
+  await query("UPDATE orders SET promised_at=now()+interval '6 minutes' WHERE id=$1",first);
+  const third=await readyAt(north(1050),partner);
+  await queue().processNext();
+  assert.equal((await report(third)).skipped,1);
+  assert.equal((await list(otherRider))[0].order_id,third);
+  await cancel(first);
+  await change(third,partner,'CANCELLED',200,'Cleanup');
+});
+
+test('dispatch walkthrough compares the same shortage with immediate expansion off and on',async()=>{
+  const original=process.env.SURGE_ENABLED;
+  try {
+    for(const enabled of [false,true]) {
+      process.env.SURGE_ENABLED=String(enabled);
+      const worker=queue();
+      await ping(rider,north(3800));
+      await ping(otherRider,north(4200));
+      const ids=[];
+      for(const metres of [400,500,600,700]) ids.push(await readyAt(north(-metres)));
+      for(const id of ids) {
+        assert.ok(await worker.processNext());
+        const first=await report(id);
+        assert.equal(first.slots,0);
+        assert.equal(first.reason,enabled?'SURGE':'LOCAL');
+        assert.equal(first.outcome==='WAITING',!enabled);
+      }
+      if(!enabled) {
+        await wait(2050);
+        for(const id of ids) {
+          assert.ok(await worker.processNext());
+          assert.equal((await report(id)).reason,'RETRY');
+        }
+      }
+      const stats=await row(`SELECT round((percentile_cont(0.95) WITHIN GROUP
+          (ORDER BY extract(epoch FROM f.offered_at-o.ready_at))*1000)::numeric)::int p95_ms,
+          count(DISTINCT f.order_id)::int offered
+        FROM offers f JOIN orders o ON o.id=f.order_id WHERE o.id=ANY($1::uuid[])`,ids);
+      assert.equal(stats.offered,4);
+      const firstDecision=await report(ids[0]);
+      const paths=[];
+      for(const who of [rider,otherRider]) {
+        const replies=await list(who);
+        assert.equal(replies.length,2);
+        if(who===rider) assert.ok(replies.some(o=>o.order_id===ids[0]));
+        for(const f of replies) await accept(who,f.offer_id);
+        const plan=await inspect('/riders/'+who.id+'/route',who);
+        assert.deepEqual(plan.stops.map(s=>s.kind),['PICKUP','PICKUP','DROPOFF','DROPOFF']);
+        paths.push(plan.stops.map(s=>s.kind+' '+(ids.indexOf(s.order_id)+1)).join(' -> '));
+        for(const stop of plan.stops) await change(stop.order_id,who,stop.kind==='PICKUP'?'PICKED_UP':'DELIVERED');
+      }
+      console.log(JSON.stringify({surge:enabled,...stats,firstDecision,paths}));
+    }
+  } finally {
+    if(original===undefined) delete process.env.SURGE_ENABLED;
+    else process.env.SURGE_ENABLED=original;
+  }
 });

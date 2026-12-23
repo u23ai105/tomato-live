@@ -62,6 +62,16 @@ export class OrdersController {
     return { items: rows.map(row => ({ ...row, price: toRupees(row.price) })) };
   }
 
+  @Get('admin/dispatch/:id') @Roles('admin')
+  @ApiOkResponse({ description: 'Latest search policy and outcome for an order.' })
+  async decision(@Param('id', ParseUUIDPipe) id: string) {
+    const result = await this.database.db.execute(sql`
+      SELECT order_id,attempts,decision FROM dispatch_jobs WHERE order_id=${id}
+        AND kind='DISPATCH' AND decision IS NOT NULL ORDER BY created_at DESC LIMIT 1`);
+    if (!result.rowCount) throw new NotFoundException();
+    return result.rows[0];
+  }
+
   @Get('orders/:id') @Roles('customer', 'restaurant', 'rider', 'admin')
   @ApiOkResponse({ type: OrderResponse })
   async read(@Param('id', ParseUUIDPipe) id: string, @Actor() actor: Principal) {

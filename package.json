@@ -16,7 +16,8 @@
     "simulate": "npm run build && bash test/database.sh simulate",
     "simulate:api": "node --env-file-if-exists=.env scripts/run-simulator.mjs",
     "test:proxy": "npm run build && bash test/database.sh proxy",
-    "demo:support": "npm run build && bash test/database.sh support"
+    "demo:support": "npm run build && bash test/database.sh support",
+    "demo:dispatch": "npm run build && bash test/database.sh dispatch"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.15",

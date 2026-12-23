@@ -30,6 +30,11 @@ for attempt in {1..60}; do
       node test/burst.cjs
       exit 0
     fi
+    if [[ "${1:-}" == dispatch ]]; then
+      DATABASE_URL="$TOMATO_TEST_DATABASE_URL" node dist/db/migrate.js
+      node --test --test-name-pattern='dispatch walkthrough' test/lifecycle.integration.cjs
+      exit 0
+    fi
     node --test test/schema.integration.cjs
     node --test test/orders.integration.cjs
     docker exec "$container" createdb -U postgres dispatch_test
