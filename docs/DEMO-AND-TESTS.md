@@ -2,6 +2,20 @@
 
 The local results below cover core dispatch. The live evaluation and bonus checks remain planned. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
 
+## AI support walkthrough · 23 December 2026
+
+Run `npm run demo:support` for the disposable local demo. The same order moves through three observations.
+
+| Question | Database state | Evidence to check |
+| --- | --- | --- |
+| Where is my order? | PLACED | No payment or rider yet, null ETA |
+| Why is it late? | READY | The order has just become ready. No delay has been confirmed. |
+| Where is my order? | PICKED_UP | The assigned rider's position is present. The sample route yielded a 277-second ETA. |
+
+The walkthrough's trace identifies the selected tool and routing mode. The live variant `npm run demo:support -- --groq` requires GROQ_API_KEY and checks that all three decisions used the provider. Each uses synthetic data. Only the sanitized question and tool definitions go to the external model.
+
+The suite after support integration passed 51 tests across four groups (10 unit and HTTP bootstrap, 7 schema, 5 checkout, 29 lifecycle). The classifier regression test includes 24 questions, including reference phrases. This is a regression set, not a held-out accuracy estimate. Provider tests intercept requests at the HTTP client and simulate tool selection, malicious prose, timeouts and quota responses. Twelve concurrent requests contending for the last three daily calls produced three provider selections and nine local results. All returned the correct order. A timed-out call consumed budget and did not interfere with order transactions. A separate simulator regression completed 200 deliveries and all 200 customer streams in 10.52 seconds.
+
 ## Live tracking and rate-limit tests · 23 December 2026
 
 These local runs used Node 23.10.0, two worker processes, one NestJS API and a disposable PostgreSQL 16/PostGIS 3.5 container. The CLI sends actor, location, creation, webhook, status, poll and acceptance requests through HTTP. Each order has its own authenticated SSE subscription. GPS updates use deterministic synthetic movement. Order IDs and credentials are random. No throttling exceptions were enabled.

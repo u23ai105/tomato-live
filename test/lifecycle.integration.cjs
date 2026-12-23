@@ -10,11 +10,12 @@ process.env.DATABASE_URL = url;
 process.env.JWT_SECRET = randomBytes(32).toString('hex');
 process.env.PAYMENT_WEBHOOK_SECRET = randomBytes(32).toString('hex');
 process.env.ENABLE_EVAL = 'true';
+delete process.env.GROQ_API_KEY; // Normal test runs never contact an external model.
 const pool = new Pool({ connectionString: url });
 const query = (text, ...params) => pool.query(text, params);
 const row = async (...args) => (await query(...args)).rows[0];
 const near = { lat: 21.17, lng: 72.83 };
-let available, app, base, buyer, shop, stranger, otherShop, rider, otherRider, admin;
+let buyers, available, app, base, buyer, shop, stranger, otherShop, rider, otherRider, admin;
 
 async function post(path, actor, data, expected, headers = {}) {
   const res = await fetch(base + path, {
@@ -45,8 +46,9 @@ before(async () => {
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl() + '/api';
   const actors = await post('/eval/actors', null,
-    { customers: 2, restaurants: 2, riders: 60, near, rider_capacity: 2 }, 201);
-  [buyer, stranger] = actors.customers;
+    { customers: 50, restaurants: 2, riders: 100, near, rider_capacity: 2 }, 201);
+  buyers = actors.customers;
+  stranger = buyers.pop();
   [shop, otherShop] = actors.restaurants;
   available = actors.riders;
   const { id } = await row("INSERT INTO actors(role) VALUES ('admin') RETURNING id");
@@ -54,6 +56,7 @@ before(async () => {
 });
 test.beforeEach(async () => {
   [rider,otherRider] = available.splice(0,2);
+  buyer = buyers.pop();
   await query('DELETE FROM rider_locations');
 });
 after(async () => { await app?.close(); await pool.end(); });
@@ -567,4 +570,183 @@ test('streaming client reconnects with authorization after its server socket clo
     await client;
     assert.equal(seen.at(-1).status,'CANCELLED');
   } finally { controller.abort(); }
+});
+
+const ask = (order_id,question,actor=buyer,expected=200) =>
+  post('/support/ask',actor,{order_id,question},expected);
+const where = 'Where is my order?';
+const why = 'Why is it late?';
+
+async function operations(actor,expected=200) {
+  const res = await fetch(base+'/admin/delays',{headers:{Authorization:'Bearer '+actor.token}});
+  assert.equal(res.status,expected);
+  return res.json();
+}
+
+test('support tools follow payment, kitchen, dispatch, assignment and delivery',async () => {
+  const id = await place();
+  const initial = await ask(id,where);
+  assert.equal(initial.trace.tool,'get_order_tracking');
+  assert.equal(initial.trace.mode,'local');
+  assert.equal(initial.status,'PLACED');
+  assert.match(initial.answer,/not been confirmed/);
+  await pay(event(id));
+  await change(id,shop,'ACCEPTED');
+  const cooking = await ask(id,why);
+  assert.equal(cooking.delay.reason,'NO_CONFIRMED_DELAY');
+  assert.match(cooking.answer,/do not confirm a delay/);
+  await change(id,shop,'READY');
+  await query("UPDATE orders SET ready_at=now()-interval '65 seconds' WHERE id=$1",id);
+  const waiting = await ask(id,why);
+  assert.equal(waiting.trace.tool,'explain_order_delay');
+  assert.equal(waiting.delay.reason,'WAITING_FOR_RIDER');
+  assert.equal(waiting.delay.estimate_missed,false);
+  const ops = (await operations(admin)).orders.find(o=>o.order_id===id);
+  assert.equal(ops.reason,waiting.delay.reason);
+  assert.equal(ops.location,undefined);
+  await operations(buyer,403);
+  await ping(rider,farther);
+  await queue().processNext();
+  await accept(rider,(await list(rider))[0].offer_id);
+  const assigned = await ask(id,where);
+  assert.equal(assigned.rider_id,rider.id);
+  assert.equal(assigned.location.lat,farther.lat);
+  assert.ok(assigned.eta_seconds>120);
+  await change(id,rider,'PICKED_UP');
+  await change(id,rider,'DELIVERED');
+  const done = await ask(id,where);
+  assert.equal(done.status,'DELIVERED');
+  assert.equal(done.eta_seconds,0);
+  assert.equal(done.location,null);
+  assert.match(done.answer,/was delivered/);
+  assert.ok(!(await operations(admin)).orders.some(o=>o.order_id===id));
+});
+
+test('stale GPS is a tracking gap and a late payment cannot revive a cancelled order', async () => {
+  const id = await claim();
+  await query("UPDATE rider_locations SET seen_at=now()-interval '65 seconds' WHERE rider_id=$1",rider.id);
+  const result = await ask(id,'Is it traffic?');
+  assert.equal(result.delay.reason,'TRACKING_GAP');
+  assert.equal(result.location,null);
+  assert.equal(result.eta_seconds,null);
+  assert.doesNotMatch(result.answer,/traffic/i);
+  await cancel(id);
+  const late = await place();
+  await change(late,buyer,'CANCELLED');
+  await pay(event(late));
+  const cancelled = await ask(late,why);
+  assert.equal(cancelled.status,'CANCELLED');
+  assert.equal(cancelled.delay.reason,'CLOSED');
+  assert.doesNotMatch(cancelled.answer,/refunded/i);
+});
+
+function provider(t,handler) {
+  const original = global.fetch;
+  process.env.GROQ_API_KEY=randomBytes(32).toString('hex');
+  global.fetch = async (url,options) => {
+    if (url!=='https://api.groq.com/openai/v1/chat/completions') return original(url,options);
+    return handler(JSON.parse(options.body),options);
+  };
+  t.after(()=>{ global.fetch=original; delete process.env.GROQ_API_KEY; });
+}
+const choice = (name,args='{}') => Response.json({choices:[{message:{
+  content:'Your food was delivered by a fictional driver.',
+  tool_calls:[{type:'function',function:{name,arguments:args}}],
+}}]});
+
+test('wrong owner, missing order, invalid role and private text never reach a provider',async t=>{
+  let calls=0;
+  provider(t,()=>{calls++;return choice('get_order_tracking');});
+  const id=await place();
+  await ask(id,where,null,401);
+  await ask(id,where,stranger,404);
+  await ask(randomUUID(),where,buyer,404);
+  await ask(id,where,admin,403);
+  await ask(id,where,rider,403);
+  await ask(id,'  ',buyer,400);
+  const privateResult=await ask(id,'Where is my order? My phone is 1234567890');
+  assert.equal(privateResult.trace.reason,'privacy');
+  assert.equal(privateResult.status,'PLACED');
+  const ambiguous=await ask(id,'help');
+  assert.equal(ambiguous.needs_clarification,true);
+  assert.equal(ambiguous.status,undefined);
+  assert.equal(calls,0);
+});
+
+test('provider can select only a scoped tool and its prose cannot invent a status',async t=>{
+  const id=await place();
+  const sent=[];
+  provider(t,async payload=>{
+    sent.push(payload);
+    if(sent.length===1) {
+      // A concurrent cancellation commits during inference. The tool must read it.
+      await change(id,buyer,'CANCELLED');
+      return choice('get_order_tracking');
+    }
+    if(sent.length===2) return choice('explain_order_delay');
+    if(sent.length===3) return choice('get_order_tracking',JSON.stringify({order_id:randomUUID()}));
+    return choice('pretend_delivered');
+  });
+  const result=await ask(id,where);
+  assert.equal(result.trace.mode,'groq');
+  assert.equal(result.status,'CANCELLED');
+  assert.doesNotMatch(result.answer,/delivered/i);
+  assert.equal((await ask(id,why)).trace.tool,'explain_order_delay');
+  assert.equal((await ask(id,where)).trace.reason,'invalid_selection');
+  assert.equal((await ask(id,where)).trace.mode,'local');
+  assert.equal(sent.length,4);
+  assert.equal(sent[0].messages[1].content,'where is my order');
+  for(const value of [id,buyer.token,buyer.id,shop.id,'CANCELLED','PLACED']) assert.ok(!JSON.stringify(sent).includes(value));
+});
+
+test('parallel routing shares the budget and leaves customer limits independent',async t=>{
+  await query("DELETE FROM quota_windows WHERE scope LIKE 'groq:%'");
+  let calls=0;
+  provider(t,()=>{calls++;return choice('get_order_tracking');});
+  const actors=buyers.slice(0,12);
+  const ids=await Promise.all(actors.map(async actor=>(await post('/orders',actor,{
+    restaurant_id:shop.id,dropoff:near,total:249.99,
+  },201,{'Idempotency-Key':randomUUID()})).id));
+  // Use the daily ceiling so the test is stable across a minute boundary.
+  await query("INSERT INTO quota_windows(scope,window_start,used) VALUES ('groq:day',date_trunc('day',now(),'UTC'),87)");
+  const replies=await Promise.all(actors.map((actor,i)=>ask(ids[i],where,actor)));
+  assert.equal(calls,3);
+  assert.equal(replies.filter(r=>r.trace.reason==='quota').length,9);
+  assert.equal(replies.filter(r=>r.trace.mode==='groq').length,3);
+  assert.ok(replies.every((r,i)=>r.order_id===ids[i] && r.status==='PLACED'));
+  assert.equal((await row("SELECT sum(used)::int n FROM quota_windows WHERE scope='groq:minute'")).n,3);
+});
+
+test('timeout, quota exhaustion and provider cooldown retain grounded answers',async t=>{
+  await query("DELETE FROM quota_windows WHERE scope LIKE 'groq:%'");
+  const id=await place();
+  let calls=0;
+  provider(t,async (_,options)=>{
+    if(++calls===1) {
+      await wait(4000,undefined,{signal:options.signal});
+      throw new Error('timeout expected');
+    }
+    return new Response('',{status:429,headers:{'Retry-After':'60'}});
+  });
+  const slow=await ask(id,where);
+  assert.equal(slow.trace.reason,'provider_unavailable');
+  assert.equal(slow.status,'PLACED');
+  assert.ok(slow.trace.latency_ms<4000);
+  await query("UPDATE quota_windows SET used=90 WHERE scope='groq:day'");
+  assert.equal((await ask(id,why)).trace.reason,'quota');
+  assert.equal((await row("SELECT sum(used)::int n FROM quota_windows WHERE scope='groq:minute'")).n,1);
+  await query("DELETE FROM quota_windows WHERE scope LIKE 'groq:%'");
+  assert.equal((await ask(id,why)).trace.reason,'provider_http_429');
+  assert.equal((await ask(id,why)).trace.reason,'cooldown');
+  assert.equal(calls,2);
+});
+
+test('support tool failure returns 503 without an invented answer',async t=>{
+  const tools=app.get(require('../dist/support/tools').SupportTools);
+  const original=tools.execute;
+  t.after(()=>{tools.execute=original;});
+  tools.execute=async()=>{throw new Error('private database diagnostic');};
+  const result=await ask(await place(),where,buyer,503);
+  assert.equal(result.error.message,'Order data unavailable');
+  assert.equal(result.answer,undefined);
 });

@@ -364,6 +364,10 @@ POST /api/support/ask must answer location and delay questions with current data
 
 **Walkthrough and tests.** Change the order status and ask the same question again. Show a real model tool call and its result, then repeat with the provider offline. Test wrong-owner requests, fabricated status in the question, stale GPS, an unconfirmed cause, batching privacy and a late payment. Measure intent selection and factual accuracy separately. Provider keys, live quota and end-to-end behavior remain unverified.
 
+**Implementation, 23 December.** A local weighted nearest-neighbour classifier handles familiar questions without credentials. Unknown or ambiguous input gets clarification. The fallback can miss novel paraphrases. Add regression examples when that happens. Only bounded, vocabulary-checked text is eligible for the external tool router. The safety boundary is server-side ownership, an allowlist of two tools with no arguments and factual responses composed from a fresh database transaction. Changing the prompt cannot change the authenticated order. The live test is opt-in and fails if it falls back. Local budgets of eight requests per minute and 90 per UTC day leave headroom against the [published Groq limits](https://console.groq.com/docs/rate-limits) reviewed for this project. They cannot guarantee provider availability.
+
+**Thresholds and evidence.** The [stage thresholds](../README.md#ai-support-and-delay-classification) are initial engineering choices. Measure false alerts against real trips before treating them as service objectives. Tests cover stale GPS, a missed estimate, cancellation during inference, forged tool arguments, unauthorized access, timeouts, database failure and exhausted quotas. Follow the [demo](../README.md#ai-support-and-delay-classification) and explain why a stale location cannot establish traffic.
+
 ## 015 · When should two orders share one rider route?
 
 **Accepted 23 December 2026 · Option B, multi-restaurant two-order route enumeration**

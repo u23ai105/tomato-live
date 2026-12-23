@@ -10,6 +10,10 @@ flowchart LR
     Worker -->|reserve and offer| DB
     DB -->|change hints| API
     API -->|SSE snapshots| Clients
+    API -->|owned order only| Support[Support router]
+    Support -->|restricted question| Groq[Optional Groq tool selection]
+    Support -->|local intent| Local[Nearest-neighbour classifier]
+    Support -->|read-only tools| DB
 ```
 
 ## Data model
@@ -65,3 +69,11 @@ The GPS update trigger smooths plausible speed samples with weights of 65% previ
 ## Abuse controls
 
 An IP limit applies before authentication and an interceptor charges the verified principal and route group after guards. A GPS flood cannot drain the acceptance bucket. The API bounds key counts and removes idle entries under memory pressure. A saturated map rejects new keys instead of evicting active ones. A single-process design avoids storage writes per request. Multiple API replicas would multiply these local allowances. Move the actor buckets to a shared store before scaling out.
+
+## Evidence-based order support
+
+The controller checks the customer's order before any provider request. A local classifier compares inverse-document-frequency weighted word vectors to labeled examples using cosine similarity. It asks for clarification on an unsupported or ambiguous match. For eligible questions the configured model selects a single tool. Its only legal arguments are an empty object. The controller supplies the authenticated customer and order ID, irrespective of prompt content. Model prose is discarded.
+
+The router charges the UTC minute and day windows in one PostgreSQL transaction. Defaults are eight calls per minute and 90 per day. If either increment exceeds its budget both roll back. Failed network calls consume budget because the provider may have received them. No database connection is held during inference. The local classifier takes over after 2.5 seconds, a provider error, an invalid call, an exhausted budget or missing credentials. HTTP 429 also triggers a process-local cooldown.
+
+After routing, a read-only repeatable-read transaction verifies ownership again and reads the latest event reference, payment, assignment and tracking snapshot. This prevents a pre-inference order read from being presented as current after a concurrent cancellation. The customer and operations paths share one delay classifier. Stage time starts at payment confirmation, rider acceptance, READY or the current status transition as appropriate. Answers distinguish evidence of an overrun from speculation about its cause. The trace is returned to the caller. Prompts and sensitive provider responses are not persisted.

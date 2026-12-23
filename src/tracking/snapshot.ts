@@ -17,7 +17,7 @@ type Row = {
 
 // One statement gives a consistent view of assignment, latest ping and remaining stops.
 // Only aggregate route costs cross the SQL boundary. No other destination is returned.
-export async function snapshot(database: Database, id: string, customer: string) {
+export async function snapshot(database: { db: Pick<Database['db'], 'execute'> }, id: string, customer: string) {
   const result = await database.db.execute<Row>(sql`
     SELECT o.status,f.rider_id,ST_Y(l.position::geometry) lat,ST_X(l.position::geometry) lng,
       l.seen_at,l.speed_mps,statement_timestamp() observed_at,

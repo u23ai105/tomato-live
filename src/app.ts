@@ -1,4 +1,7 @@
 import 'reflect-metadata';
+import { OrderDataUnavailable, SupportController } from './support/controller';
+import { SupportRouter } from './support/router';
+import { SupportTools } from './support/tools';
 import { Gateway, TrackingController } from './tracking/gateway';
 import { Buckets, RouteLimits } from './limits';
 import type { Request, NextFunction } from 'express';
@@ -36,7 +39,8 @@ class ApiErrors implements ExceptionFilter {
     host.switchToHttp().getResponse<Response>().status(status).json({
       error: {
         code: typeof body === 'object' && 'code' in body ? body.code : HttpStatus[status] ?? 'HTTP_ERROR',
-        message: status >= 500 ? 'Internal server error' :
+        message: error instanceof OrderDataUnavailable ? error.message :
+          status >= 500 ? 'Internal server error' :
           Array.isArray(message) ? message.join(', ') : String(message),
       },
     });
@@ -44,8 +48,15 @@ class ApiErrors implements ExceptionFilter {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, EvaluationController, OrdersController, LifecycleController, PaymentsController, RidersController, TrackingController],
-  providers: [Database, Tokens, Gateway, { provide: APP_INTERCEPTOR, useClass: RouteLimits }, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [
+    HealthController, AuthController, EvaluationController, OrdersController, LifecycleController,
+    PaymentsController, RidersController, TrackingController, SupportController,
+  ],
+  providers: [
+    Database, Tokens, Gateway, SupportRouter, SupportTools,
+    { provide: APP_INTERCEPTOR, useClass: RouteLimits },
+    { provide: APP_GUARD, useClass: AuthGuard },
+  ],
 })
 class AppModule {}
 

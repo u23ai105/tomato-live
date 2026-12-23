@@ -119,6 +119,32 @@ Each API process limits traffic per IP to 500 requests/s with an initial burst o
 
 Authenticated requests also use token buckets keyed by JWT identity and operation. GPS allows one update/s with five saved tokens. Offer polling allows five/s with ten saved tokens. Acceptance has an independent ten/s allowance. A customer may open five simultaneous streams. Public login and actor provisioning use IP buckets. Signed webhooks are checked before their specific quota. See [all limits](src/limits.ts). A 429 response includes the normal error object and Retry-After in seconds. Process-local counters reset on restart. The evaluation provisioning counters are also stored in PostgreSQL.
 
+## AI support and delay classification
+
+Run `npm run demo:support` with Docker for a local walkthrough. It creates a disposable order, asks for its location before payment, checks for delay at READY, and asks again after a real assignment and pickup. The same customer gets different answers as the order changes.
+
+Use a customer bearer token for `POST /api/support/ask` and send
+
+```json
+{"order_id":"<order UUID>","question":"Why is it late?"}
+```
+
+Ask “Where is my order?” to run `get_order_tracking`. The response includes answer, status, location when fresh, eta_seconds, evidence timestamps and a trace with tool name, routing mode and latency. The delay tool `explain_order_delay` adds a structured delay report. An unclear request returns needs_clarification. Wrong-owner requests return 404 before any provider call. Order data failures return 503. Support allows five requests in a burst and replenishes one every five seconds per customer.
+
+The offline classifier uses weighted nearest-neighbour matching. To enable [Groq tool calls](https://console.groq.com/docs/tool-use/local-tool-calling), set GROQ_API_KEY privately and restart. Run `npm run demo:support -- --groq` to require live model routing on all three questions. Each clean demo database has its own quota counters. Provider limits apply across databases. Regular tests use simulated model responses or the local classifier. Only short questions built from known support words can leave the API. The model never receives the order, tokens or tool results. NestJS renders facts from the database.
+
+An admin bearer token can query `GET /api/admin/delays`. The report covers active orders in pages of 100. Use the returned next_cursor as the next cursor query parameter. Each record includes stage, elapsed seconds, review threshold, expired offer count, and flags for stale tracking and a missed recorded estimate.
+
+| Stage | Review after |
+| --- | ---: |
+| Waiting for restaurant after payment | 3 min |
+| Restaurant preparation | 20 min |
+| Ready without assigned rider | 1 min |
+| Assigned without pickup | 10 min |
+| Pickup to delivery | 30 min |
+
+These are demo thresholds. Exceeding one flags the observed stage for investigation. It does not establish fault or prove a customer promise was missed. A missing payment has no threshold. The live ETA is a changing estimate. Only a stored promised_at value qualifies for the missed-estimate check, and current checkout does not set one. Stale GPS alone indicates a tracking gap.
+
 ## Implementation status
 
 - Working locally — HTTP bootstrap, validation configuration, common error filter, liveness and OpenAPI.
@@ -126,7 +152,8 @@ Authenticated requests also use token buckets keyed by JWT identity and operatio
 - Tested against PostgreSQL/PostGIS — schema, monetary representation, spatial search, concurrent claims, rollback and expiry checks.
 - Tested over HTTP — JWT login, evaluation actors, restaurant menus, order creation, idempotency, scoped reads, signed payments and status transitions.
 - Tested locally — SSE tracking, route-aware ETA, proxy and API limits, 200-order simulator.
-- Planned — support tools, detour-optimized batching and surge handling.
+- Tested locally — customer support tools, local intent model, admin delay report and simulated Groq responses.
+- Planned — detour-optimized batching and surge handling.
 
 No live deployment yet. Keep private configuration in the ignored .env file.
 
@@ -147,3 +174,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex implemented rider pings, offer handling, lease recovery and the standalone worker. It ran timeout, concurrency and [300-order local burst tests](docs/DEMO-AND-TESTS.md).
 
 23 December 2026 — Codex implemented the SSE gateway, ETA calculations, rate limits, Nginx example and simulator. It exercised local stream recovery, capacity, privacy and proxy behavior.
+
+23 December 2026 — Codex implemented support routing, tool execution, operations reporting and the support demo. Tests caught and corrected negation handling and timestamp conversion.
