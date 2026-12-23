@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Never use a developer's configured database for destructive integration fixtures.
+export POSTGRES_PASSWORD="$(node -p "require('node:crypto').randomBytes(24).toString('hex')")"
+container=$(docker run --rm -d --platform linux/amd64 -e POSTGRES_PASSWORD -p 127.0.0.1::5432 postgis/postgis:16-3.5)
+trap 'docker stop -t 2 "$container" >/dev/null' EXIT
+port=$(docker port "$container" 5432/tcp | cut -d: -f2)
+export TOMATO_TEST_DATABASE_URL="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:$port/postgres"
+for attempt in {1..60}; do
+  if docker exec "$container" pg_isready -h 127.0.0.1 -U postgres >/dev/null; then
+    node --test test/schema.integration.cjs
+    exit 0
+  fi
+  sleep 1
+done
+echo 'Timed out waiting for PostgreSQL' >&2
+exit 1

@@ -414,6 +414,22 @@ Surge changes how dispatch searches for a rider. It never changes prices, the ma
 
 **Verification.** Replay through HTTPS with SSE reconnects and retries. Flood one rider's GPS endpoint, check another rider can ping and the first can still accept. Verify refill, bounded memory, proxy error format, forged forwarding headers and restart behavior. Measure legitimate 429s, CPU and p95 latency before tuning the proxy ceiling.
 
+## 018 · How should we represent money?
+
+**Accepted 23 December 2026 · Option C, integer paise**
+
+| Choice | Advantage | Cost |
+| --- | --- | --- |
+| A. Floating point | Native JavaScript arithmetic | Binary rounding makes payment comparisons unreliable. |
+| B. PostgreSQL NUMERIC | Exact decimal arithmetic and flexible scale | Requires a decimal conversion policy in TypeScript. |
+| C. Integer paise | Exact equality and simple sums with a fixed INR scale | Convert at the boundary and reject overflow. |
+
+Order total and webhook amount use rupees externally. The brief leaves currency units unspecified. Split decimal digits once and perform arithmetic in paise. A positive PostgreSQL integer supports ₹0.01 through ₹21,474,836.47. Check derived totals before storing. Revisit bigint if the range grows. JSON number parsing can discard precision before validation. Use the original decimal token when strict lexical precision matters.
+
+The payment foreign key includes the amount so a mismatch cannot commit. The extra unique index costs storage and makes a paid total immutable while referenced. See src/money.ts and test/money.test.cjs for boundary checks.
+
+**Implementation detail for 008.** One offer row changes from PENDING to ACCEPTED and becomes the assignment. A single partial unique index forbids overlap across both states. This saves a cross-table protocol but makes historical interpretation depend on the state and accepted timestamp. Record changes in order_events. SQL tests cover concurrent reservations, competing offers, rollback and expiry after a lock wait. Full dispatch integration remains pending.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |
