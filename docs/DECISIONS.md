@@ -145,7 +145,7 @@ The API and worker must agree on which rider holds each order and how much capac
 
 ## 005 · How should NestJS access PostgreSQL?
 
-**23 December 2026 · Drizzle with parameterized SQL recommended · Awaiting selection**
+**Accepted 23 December 2026 · Drizzle with node-postgres and parameterized SQL**
 
 All four approaches can implement the dispatch guarantees. Compare the code needed for routine queries, how easy it is to inspect locking and how a developer could accidentally leave a transaction.
 
@@ -156,11 +156,30 @@ All four approaches can implement the dispatch guarantees. Compare the code need
 | C. [TypeORM](https://typeorm.io/docs/advanced-topics/transactions/) | Entity repositories and query builders fit NestJS services. | An injected global repository can write outside the transaction. Use repositories from the transaction manager. |
 | D. [Direct SQL with node-postgres](https://node-postgres.com/features/transactions) | Every query and lock is visible. | More manual row mapping and transaction cleanup. Use one checked-out client per transaction and release it in a finally block. |
 
-**Recommendation.** Choose A to keep routine queries typed and the concurrency rules visible. Use a single transaction handle for offer acceptance, including any SQL fragments. Keep external network calls outside the transaction. If the owner prefers writing and maintaining all queries directly, D is the simplest alternative in terms of dependencies.
+**Selection.** The owner accepted A to keep routine queries typed and the concurrency rules visible. Use a single transaction handle for offer acceptance, including any SQL fragments. Keep external network calls outside the transaction.
 
 **Walkthrough exercise.** An acceptance starts at second 29 and waits two seconds for a lock. PostgreSQL's [transaction timestamp](https://www.postgresql.org/docs/current/functions-datetime.html) still shows second 29. Check expires_at against clock_timestamp() in the guarded update after obtaining the relevant locks. If the update affects zero rows, roll back any provisional capacity claim.
 
 **Verification pending.** Apply migrations to an empty test database, force failure between the capacity update and assignment insert, and test the 29-to-31-second race with two connections. Assert no slot leaked and no expired offer was accepted.
+
+## 006 · How should READY reach the dispatch worker?
+
+**23 December 2026 · PostgreSQL queue recommended · Awaiting selection**
+
+The HTTP handler must persist work for a separate worker. It never searches for riders or creates offers. A successful READY response must survive a crash before a worker starts. A retry must never create a second live offer.
+
+| Choice | Benefit | Cost or failure mode |
+| --- | --- | --- |
+| A. PostgreSQL job table | Commit READY and its job together. Multiple workers can [skip locked jobs](https://www.postgresql.org/docs/current/sql-select.html#SQL-FOR-UPDATE-SHARE) without another service on A1. | Polling, retry policy and cleanup are our responsibility. Index pending jobs by due time, bound polling and monitor the oldest overdue job. |
+| B. Redis with BullMQ | NestJS integration, retries and [delayed jobs](https://docs.bullmq.io/guide/jobs/delayed). | A crash between the database commit and enqueue can lose work. Persist an outbox in PostgreSQL and use a relay with idempotent consumers. A delayed job may run late. |
+| C. RabbitMQ | [Publisher confirms and consumer acknowledgements](https://www.rabbitmq.com/docs/confirms) support reliable delivery to independent consumers. | Another service to operate. Still needs a durable handoff from PostgreSQL, redelivery handling and a timeout strategy. |
+| D. Kafka | [Partitioned event history](https://kafka.apache.org/intro/) is useful if several independent consumers need replay. | Adds broker, offset and scheduling work for a small dispatch queue. A partition alone cannot enforce capacity across different orders. |
+
+**Proposed design for A.** Insert a unique dispatch job in the same transaction that marks the order READY. A separate NestJS worker claims due jobs with FOR UPDATE SKIP LOCKED in a short transaction, recording a lease deadline and claim token. After finding candidates, it rechecks the current claim, order eligibility and rider availability. It commits the offer, its expiry job and completion of the original job together. Reject stale claims and enforce at most one pending offer per order. Keep order assignment and rider capacity protections independent of job claiming.
+
+**Recovery and timeouts.** Before commit, a crash rolls back all writes in that transaction. After a claim, a dead worker's lease eventually expires and another worker can try again. After offer commit, the expiry job already exists. At 30 seconds the acceptance path checks the database clock even if the expiry worker is delayed. The expiry handler only expires the matching pending offer and schedules the next candidate. Reschedule normal no-rider cases separately from failures. Back off on transient failures, surface repeated faults for investigation and support safe replay.
+
+**Walkthrough and verification.** Kill the worker immediately after claim and immediately after offer commit. Restart two workers and resume a stale claimant. Check that exactly one valid offer exists, no READY order is stranded and a late accept cannot win. Track queue age and database load during the 300-order burst. Revisit BullMQ if queue activity measurably harms order transactions after tuning.
 
 ## Decisions to take next
 
@@ -169,7 +188,6 @@ All four approaches can implement the dispatch guarantees. Compare the code need
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
 | Persistence and concurrency | How do we enforce one assignment per order and capacity across orders? | Database invariants, lock order, conflicting transactions and rollback tests |
-| Queue and timeouts | How does READY survive a crash, and whose clock decides expiry? | Recovery tests at commit, enqueue, delivery and acknowledgement boundaries |
 | Rider location | How do we find the nearest fresh rider under sustained writes? | Query plan, freshness boundary, out-of-order pings and write latency |
 | Tracking and ETA | What events and estimates can we defend when a connection or GPS signal drops? | Authorized stream, reconnect test, location freshness and known-distance examples |
 | Payments and support | How do we verify raw events and keep tool calls scoped to the customer? | Forgery, duplicate event, amount mismatch, tool failure and cross-customer tests |
