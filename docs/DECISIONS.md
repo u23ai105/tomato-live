@@ -257,7 +257,7 @@ The brief requires a changing ETA. It does not specify a routing provider or pro
 
 ## 011 · How should we authenticate actors and authorize each request?
 
-**23 December 2026 · Locally issued access JWTs recommended · Awaiting selection**
+**Accepted 23 December 2026 · Locally issued access JWTs with role and ownership checks**
 
 All options require four roles and [object-level authorization](https://owasp.org/API-Security/editions/2023/en/0xa1-broken-object-level-authorization/). A role determines which actions are possible. The authenticated actor's relationship to an order, rider or offer determines which records they may access.
 
@@ -267,13 +267,56 @@ All options require four roles and [object-level authorization](https://owasp.or
 | B. Access JWTs and rotating refresh tokens | Long-lived dashboard sessions with shorter access-token lifetimes. | Requires secure refresh storage, rotation, replay detection and handling concurrent refreshes. Keep the evaluation response unchanged. |
 | C. Managed identity provider issuing JWTs | Outsources account sign-in and recovery. | Provider setup, quotas and test-user provisioning add dependencies. Our API still enforces order ownership and offer eligibility. |
 
-**Recommendation.** Choose A for this evaluation. Use a [NestJS authentication guard](https://docs.nestjs.com/security/authentication) by default. Validate the signature with a pinned algorithm, issuer, audience, subject, role and expiration per [JWT best practices](https://www.rfc-editor.org/rfc/rfc8725.html). Keep signing keys separate from payment secrets. Start with a one-hour access lifetime for evaluation actors and 15 minutes for admin sessions. End SSE streams at token expiry. Keep tokens out of URLs, logs and Git.
+**Selection.** The owner accepted A. Use a [NestJS authentication guard](https://docs.nestjs.com/security/authentication) by default. Validate the signature with a pinned algorithm, issuer, audience, subject, role and expiration per [JWT best practices](https://www.rfc-editor.org/rfc/rfc8725.html). Keep signing keys separate from payment secrets. Start with a one-hour access lifetime for evaluation actors and 15 minutes for admin sessions. End SSE streams at token expiry. Keep tokens out of URLs, logs and Git.
 
 **Scope.** Customers create orders under their authenticated ID, track their own orders and ask support about them. Restaurants act only on their own orders. Riders update their own locations, read their own offers and accept only an offer addressed to them for the specified order. Only the assigned rider can report pickup or delivery. Check these relationships again inside state-changing transactions. Admins have explicit operations permissions and a separate provisioned login. Cancellation policy remains a separate decision.
 
 **Exceptions.** Public docs remain accessible. Enable POST /api/eval/actors with a deployment flag, preserve the specified payload and response, validate counts, rate-limit abuse and never issue admin tokens there. The payment webhook verifies its own raw-body signature. Neither exception permits unauthenticated access to other routes.
 
 **Walkthrough and tests.** Give customer A the ID of customer B's order. Reject reads, tracking and support tool calls without disclosing the order. Try a mismatched rider path and offer, a restaurant from another order, admin escalation through actor creation, and an expired token on an open stream. Check missing or invalid credentials return 401, disallowed roles return 403 and out-of-scope resources return 404 with the same error envelope.
+
+## 012 · Which order changes are legal, and how should creation retries behave?
+
+**23 December 2026 · Role-specific cancellation and durable creation retries recommended · Awaiting selection**
+
+The brief fixes the forward states and requires payment before acceptance. It leaves cancellation permissions and retry response details open. Keep payment, dispatch and order status separate. A verified payment records payment success. The restaurant still decides whether to accept. A rider accepting an offer leaves the order READY.
+
+| Transition | Authorized actor | Guard and effect in the same transaction |
+| --- | --- | --- |
+| Create → PLACED | Customer | Require a valid Idempotency-Key. Store one order with the original creation response. |
+| PLACED → ACCEPTED | Owning restaurant | Require confirmed payment for the correct order and total. |
+| ACCEPTED → READY | Owning restaurant | Insert the dispatch job. The worker finds a rider later. |
+| READY → PICKED_UP | Assigned rider | Require an active assignment to this rider. |
+| PICKED_UP → DELIVERED | Assigned rider | Close the assignment and release one active slot. |
+
+Reject skipped, reversed and repeated status transitions with 409. DELIVERED and CANCELLED are terminal. Lock the order, recheck permissions and state, and record the actor, old state, new state, reason and database timestamp for each committed change.
+
+### Cancellation options
+
+| Option | Who can cancel? | Benefit and cost |
+| --- | --- | --- |
+| A. Role-specific cutoff | Customer only at PLACED. Owning restaurant and admin at PLACED, ACCEPTED or READY, with a reason. Nobody after pickup. | Protects restaurants once preparation begins while allowing operational exceptions. Customers need help for late cancellations. |
+| B. Flexible cutoff | Same as A, but customers can also cancel until pickup. | Easier self-service but risks wasted food and rider trips. |
+| C. Strict cutoff | All authorized cancellations end at PLACED. | Simpler cleanup but no recovery path for a kitchen failure after acceptance. |
+
+**Recommendation A.** In the cancellation transaction, close pending offers or active assignments and release the corresponding capacity once. Stale jobs must recheck order status before offering. A paid cancellation or verified late payment flags the payment for refund review without reopening the order. The mock contract does not specify a refund API. Do not report a completed refund.
+
+**Race example.** Customer cancellation and restaurant acceptance compete for the PLACED row. Whichever commits first makes the other's transition illegal. A restaurant cancellation can still follow a rider's offer acceptance while READY. It must release the active slot. If pickup commits first, cancellation is blocked.
+
+### Creation idempotency
+
+**Recommendation.** Use a PostgreSQL record unique on (customer_id, idempotency_key) with a fingerprint of the normalized validated request, order ID and original HTTP status and JSON. Claim the key and save the order and response in one transaction. Concurrent inserts must resolve against the unique constraint. A failed transaction leaves no orphan key. Retain the record for the order's lifetime during evaluation.
+
+| Request | Result |
+| --- | --- |
+| Missing or blank key | 400, no order |
+| Same customer, same key and equivalent payload | Replay the original 201 response, even if the order has since advanced. GET returns current state. |
+| Same customer, same key and changed payload | 409 IDEMPOTENCY_KEY_REUSED |
+| Different customer, same key | Independent order without disclosing the first response |
+
+**Alternative.** A unique key on the order plus a request fingerprint saves response storage, but returning the current order can produce different retry responses. A cache alone can forget keys on eviction.
+
+**Verification pending.** Race 100 identical creates, lose the first HTTP response after commit, retry after READY, and force rollback before commit. Verify one order and one creation event. Race cancellation against payment, dispatch, offer acceptance and pickup. Check payment flags, pending jobs, assignment history and rider counters after each interleaving.
 
 ## Decisions to take next
 
