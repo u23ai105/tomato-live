@@ -340,7 +340,7 @@ The contract requires POST /api/payments/webhook, payment.succeeded, an event ID
 
 ## 014 · How should AI support answer questions without inventing order facts?
 
-**23 December 2026 · Model-selected tools with server-rendered answers recommended · Awaiting selection**
+**Accepted 23 December 2026 · GroqCloud tool calling with local fallback and server-rendered answers**
 
 POST /api/support/ask must answer location and delay questions with current data. The brief specifies no tool names, so the names below are proposals. Use a read-only interface shared by the live model and the fallback.
 
@@ -350,13 +350,33 @@ POST /api/support/ask must answer location and delay questions with current data
 | B. [Gemini function calling](https://ai.google.dev/gemini-api/docs/function-calling) with the same fallback | A second provider option using the same internal tool contract. | Check the selected model's [free tier and data terms](https://ai.google.dev/gemini-api/docs/pricing). Free-tier content may be used for product improvement. |
 | C. Local intent classifier calling the same tools | No provider downtime, external data transfer or per-request fees. | Needs representative training and evaluation questions. Unfamiliar phrasing may be misclassified. Demonstrate actual tool calls and ask for clarification below the confidence threshold. |
 
-**Recommendation A.** Authenticate the customer and verify order ownership before invoking a provider. Only send a sanitized question and the permitted function schemas. Keep customer IDs, raw coordinates, addresses, tokens, order IDs and database results out of model requests. Use local processing if the text cannot be safely reduced. Do not let the model select an order or supply credentials. Reject unrecognized functions and unexpected arguments. Recheck ownership in the tool query.
+**Selection A.** Authenticate the customer and verify order ownership before invoking a provider. Only send a sanitized question and the permitted function schemas. Keep customer IDs, raw coordinates, addresses, tokens, order IDs and database results out of model requests. Use local processing if the text cannot be safely reduced. Do not let the model select an order or supply credentials. Reject unrecognized functions and unexpected arguments. Recheck ownership in the tool query.
 
 **Tools and evidence.** get_order_tracking reads the order, current assignment, latest authorized location and ETA. explain_order_delay compares the event timeline with a recorded estimate or documented stage threshold. Classify the observed stage for operations, such as kitchen overrun, waiting for a rider or a pickup overrun. Report stale GPS as a tracking gap. Distinguish a missed estimate from an unknown cause. Never infer traffic from a stationary rider. Before a baseline exists, do not claim lateness.
 
 **Recovery.** On timeout, quota exhaustion or invalid tool selection, route the two supported intents locally through the same tools and label the fallback in the trace. Ask for clarification if the question is ambiguous. If an authorized tool fails, say the order data is unavailable. Record tool name, mode, latency and evidence references without raw prompts or secrets. Keep AI calls outside dispatch and payment transactions.
 
 **Walkthrough and tests.** Change the order status and ask the same question again. Show a real model tool call and its result, then repeat with the provider offline. Test wrong-owner requests, fabricated status in the question, stale GPS, an unconfirmed cause, batching privacy and a late payment. Measure intent selection and factual accuracy separately. Provider keys, live quota and end-to-end behavior remain unverified.
+
+## 015 · When should two orders share one rider route?
+
+**23 December 2026 · Enumerating feasible two-order routes recommended · Awaiting selection**
+
+The bonus calls for two orders on one route. Two assignments alone do not demonstrate a shared route. Preserve nearest-eligible dispatch, the 30-second offer window, capacity reservations and separate authorization for each customer. Do not delay an available first order to wait for a partner.
+
+| Choice | Benefit | Trade-off |
+| --- | --- | --- |
+| A. Same restaurant only | One pickup location and two possible drop-off sequences. Easy to explain and test. | Misses nearby restaurants. Even a shared pickup can lead to opposite-direction deliveries, so check detours. |
+| B. Enumerate feasible routes for two orders | Compares pickup and delivery sequences explicitly. Can handle nearby restaurants and reject long detours. | Requires ETA assumptions and revalidation if either order changes while an offer is open. |
+| C. Optimize batches across the fleet | Can consider many riders and orders together. | Waiting for a planning window risks slower first offers and conflicts with nearest-rider priority. More moving parts on A1. |
+
+**Recommendation B.** Examine fresh riders with capacity in distance order. Never bypass a closer eligible rider for a batching opportunity. For a rider carrying one order or committed to its pickup, compare routes to the remaining stops. Preserve completed stops and require each pickup before its delivery. When both pickups remain, six of the 24 permutations respect precedence. Four of those collect both orders before either delivery. The other two are sequential trips. If the first order is already aboard, only consider picking up the second before the first drop-off for a shared load.
+
+**Proposed policy.** Start with a configurable five-minute maximum extra ETA for each customer against its remaining solo route from the same rider position and time. Respect any earlier promised deadline. Rank feasible shared routes by total remaining travel time, then smallest maximum delay and stable stop IDs. If there is no fit, use ordinary dispatch for the next eligible candidate. Never relax capacity or timeout rules. ETA predictions are estimates, not delivery guarantees.
+
+**Race handling.** A proposed route is provisional. Reserve the second slot atomically. On acceptance, lock affected orders in ID order, then the offer and rider, recheck the route version, eligibility and expiry, and save the ordered stops and assignment together. A stale proposal must be recomputed or invalidated and requeued with its reservation released once. Cancellation and delivery update only the affected stops and slot. Refresh each customer's ETA without exposing the other address.
+
+**Illustrative calculation checked by enumeration.** Use a straight road, rider at km 0, A from km 1 to 4, B from km 2 to 5, four minutes per km and a minute at each intermediate stop. Solo arrivals are 17 and 21 minutes. Only pickup A → pickup B → deliver A → deliver B meets both five-minute limits, with arrivals at 18 and 23 minutes. Moving B's destination to km −3 leaves zero acceptable shared routes. This calculation checks the example only. Integration tests for concurrent offers, cancellations, partial pickup, capacity one, GPS staleness, duplicate acceptance and route privacy remain pending.
 
 ## Decisions to take next
 
