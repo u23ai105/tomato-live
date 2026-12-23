@@ -277,7 +277,7 @@ All options require four roles and [object-level authorization](https://owasp.or
 
 ## 012 · Which order changes are legal, and how should creation retries behave?
 
-**23 December 2026 · Role-specific cancellation and durable creation retries recommended · Awaiting selection**
+**Accepted 23 December 2026 · Separate order, payment and dispatch states, role-specific cancellation, dedicated idempotency table and append-only audit history**
 
 The brief fixes the forward states and requires payment before acceptance. It leaves cancellation permissions and retry response details open. Keep payment, dispatch and order status separate. A verified payment records payment success. The restaurant still decides whether to accept. A rider accepting an offer leaves the order READY.
 
@@ -299,13 +299,13 @@ Reject skipped, reversed and repeated status transitions with 409. DELIVERED and
 | B. Flexible cutoff | Same as A, but customers can also cancel until pickup. | Easier self-service but risks wasted food and rider trips. |
 | C. Strict cutoff | All authorized cancellations end at PLACED. | Simpler cleanup but no recovery path for a kitchen failure after acceptance. |
 
-**Recommendation A.** In the cancellation transaction, close pending offers or active assignments and release the corresponding capacity once. Stale jobs must recheck order status before offering. A paid cancellation or verified late payment flags the payment for refund review without reopening the order. The mock contract does not specify a refund API. Do not report a completed refund.
+**Selection A.** In the cancellation transaction, close pending offers or active assignments and release the corresponding capacity once. Stale jobs must recheck order status before offering. A paid cancellation or verified late payment flags the payment for refund review without reopening the order. The mock contract does not specify a refund API. Do not report a completed refund.
 
 **Race example.** Customer cancellation and restaurant acceptance compete for the PLACED row. Whichever commits first makes the other's transition illegal. A restaurant cancellation can still follow a rider's offer acceptance while READY. It must release the active slot. If pickup commits first, cancellation is blocked.
 
 ### Creation idempotency
 
-**Recommendation.** Use a PostgreSQL record unique on (customer_id, idempotency_key) with a fingerprint of the normalized validated request, order ID and original HTTP status and JSON. Claim the key and save the order and response in one transaction. Concurrent inserts must resolve against the unique constraint. A failed transaction leaves no orphan key. Retain the record for the order's lifetime during evaluation.
+**Selection.** Use a PostgreSQL record unique on (customer_id, idempotency_key) with a fingerprint of the normalized validated request, order ID and original HTTP status and JSON. Claim the key and save the order and response in one transaction. Concurrent inserts must resolve against the unique constraint. A failed transaction leaves no orphan key. Retain the record for the order's lifetime during evaluation.
 
 | Request | Result |
 | --- | --- |
@@ -318,13 +318,33 @@ Reject skipped, reversed and repeated status transitions with 409. DELIVERED and
 
 **Verification pending.** Race 100 identical creates, lose the first HTTP response after commit, retry after READY, and force rollback before commit. Verify one order and one creation event. Race cancellation against payment, dispatch, offer acceptance and pickup. Check payment flags, pending jobs, assignment history and rider counters after each interleaving.
 
+## 013 · How should the payment webhook handle retries and replays?
+
+**23 December 2026 · Synchronous database transaction and explicit replay rejection recommended · Awaiting selection**
+
+The contract requires POST /api/payments/webhook, payment.succeeded, an event ID, an order ID, an amount and X-Signature with t and v1. The checklist asks for forged and replayed events to be rejected. It does not define the freshness window or the duplicate HTTP status.
+
+| Option | Advantage | Trade-off |
+| --- | --- | --- |
+| A. Commit immediately and return 409 for a replay | The restaurant can accept immediately after a successful response. Duplicate rejection is visible to evaluators. | A provider that retries every non-2xx response may retry indefinitely after a lost acknowledgement. |
+| B. Commit immediately and return 200 for an identical retry | Stops a retrying provider while applying the effect only once. Reusing an ID with different payment data still returns 409. | A replay appears successful to tests that expect explicit rejection. |
+| C. Save a verified event for a worker and return 202 | Smooths large webhook bursts and isolates slow processing. | Acceptance can race an unprocessed payment. Requires worker recovery and a visible processing state. |
+
+**Recommended verification for all options.** Preserve [raw request bytes](https://docs.nestjs.com/faq/raw-body). Validate header format and require a single Unix timestamp and one 64-character hex digest. Use [Node crypto](https://nodejs.org/api/crypto.html) to compute HMAC-SHA256 over the original timestamp text, a literal dot and the raw bytes. Compare equal-length decoded digests using timingSafeEqual. Reject invalid signatures and timestamps more than 300 seconds old or ahead with 401. The five-minute tolerance is proposed. Verify before looking up any order or recording an event. Restrict the shared test secret to the mock deployment. Never print it or commit it.
+
+**Proposed transaction for A.** Validate the event schema, lock the order and compare amount to its stored total in the same monetary units using exact arithmetic. Reject mismatches without marking payment successful. Enforce unique event IDs and one successful payment per order, including when different event IDs arrive concurrently. Reject an existing event ID even if the payload changes. Record conflicting payment notifications for investigation without applying a second credit. Write the payment and audit record atomically. Return 200 only after commit. A database failure rolls back the event claim so a retry can succeed.
+
+**Order behavior.** A valid success marks payment as successful and leaves PLACED unchanged. The restaurant must explicitly accept. If cancellation wins the lock, record a valid late payment for refund review and leave the order CANCELLED. The reverse ordering must converge on the same outcome.
+
+**Verification pending.** Run fixtures with whitespace changes, malformed signatures, stale and future timestamps, an incorrect amount, a freshly signed duplicate, two IDs for one order, concurrent identical requests, a lost response and a forced rollback. Assert one successful payment effect and exactly one associated success audit record.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |
 | --- | --- | --- |
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
-| Payments and support | How do we verify raw events and keep tool calls scoped to the customer? | Forgery, duplicate event, amount mismatch, tool failure and cross-customer tests |
+| AI support | How do we keep tool calls scoped to the customer? | Tool failure and cross-customer tests |
 | Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
 
 ## What to capture for each decision
