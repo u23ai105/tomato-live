@@ -320,7 +320,7 @@ Reject skipped, reversed and repeated status transitions with 409. DELIVERED and
 
 ## 013 · How should the payment webhook handle retries and replays?
 
-**23 December 2026 · Synchronous database transaction and explicit replay rejection recommended · Awaiting selection**
+**Accepted 23 December 2026 · Option A, synchronous transaction and explicit replay rejection**
 
 The contract requires POST /api/payments/webhook, payment.succeeded, an event ID, an order ID, an amount and X-Signature with t and v1. The checklist asks for forged and replayed events to be rejected. It does not define the freshness window or the duplicate HTTP status.
 
@@ -332,11 +332,31 @@ The contract requires POST /api/payments/webhook, payment.succeeded, an event ID
 
 **Recommended verification for all options.** Preserve [raw request bytes](https://docs.nestjs.com/faq/raw-body). Validate header format and require a single Unix timestamp and one 64-character hex digest. Use [Node crypto](https://nodejs.org/api/crypto.html) to compute HMAC-SHA256 over the original timestamp text, a literal dot and the raw bytes. Compare equal-length decoded digests using timingSafeEqual. Reject invalid signatures and timestamps more than 300 seconds old or ahead with 401. The five-minute tolerance is proposed. Verify before looking up any order or recording an event. Restrict the shared test secret to the mock deployment. Never print it or commit it.
 
-**Proposed transaction for A.** Validate the event schema, lock the order and compare amount to its stored total in the same monetary units using exact arithmetic. Reject mismatches without marking payment successful. Enforce unique event IDs and one successful payment per order, including when different event IDs arrive concurrently. Reject an existing event ID even if the payload changes. Record conflicting payment notifications for investigation without applying a second credit. Write the payment and audit record atomically. Return 200 only after commit. A database failure rolls back the event claim so a retry can succeed.
+**Selected transaction.** Validate the event schema, lock the order and compare amount to its stored total in the same monetary units using exact arithmetic. Reject mismatches without marking payment successful. Enforce unique event IDs and one successful payment per order, including when different event IDs arrive concurrently. Reject an existing event ID even if the payload changes. Record conflicting payment notifications for investigation without applying a second credit. Write the payment and audit record atomically. Return 200 only after commit. A database failure rolls back the event claim so a retry can succeed.
 
 **Order behavior.** A valid success marks payment as successful and leaves PLACED unchanged. The restaurant must explicitly accept. If cancellation wins the lock, record a valid late payment for refund review and leave the order CANCELLED. The reverse ordering must converge on the same outcome.
 
 **Verification pending.** Run fixtures with whitespace changes, malformed signatures, stale and future timestamps, an incorrect amount, a freshly signed duplicate, two IDs for one order, concurrent identical requests, a lost response and a forced rollback. Assert one successful payment effect and exactly one associated success audit record.
+
+## 014 · How should AI support answer questions without inventing order facts?
+
+**23 December 2026 · Model-selected tools with server-rendered answers recommended · Awaiting selection**
+
+POST /api/support/ask must answer location and delay questions with current data. The brief specifies no tool names, so the names below are proposals. Use a read-only interface shared by the live model and the fallback.
+
+| Option | Benefit | Risk and mitigation |
+| --- | --- | --- |
+| A. [GroqCloud tool calling](https://console.groq.com/docs/tool-use/overview) with a local fallback | One model request selects the tool. NestJS formats the results, saving a second request and keeping order data local. | The [free plan](https://console.groq.com/docs/rate-limits) lists 10 requests/minute and 100/day for openai/gpt-oss-20b at review time, with token limits too. Verify the actual account quota and test exhaustion. |
+| B. [Gemini function calling](https://ai.google.dev/gemini-api/docs/function-calling) with the same fallback | A second provider option using the same internal tool contract. | Check the selected model's [free tier and data terms](https://ai.google.dev/gemini-api/docs/pricing). Free-tier content may be used for product improvement. |
+| C. Local intent classifier calling the same tools | No provider downtime, external data transfer or per-request fees. | Needs representative training and evaluation questions. Unfamiliar phrasing may be misclassified. Demonstrate actual tool calls and ask for clarification below the confidence threshold. |
+
+**Recommendation A.** Authenticate the customer and verify order ownership before invoking a provider. Only send a sanitized question and the permitted function schemas. Keep customer IDs, raw coordinates, addresses, tokens, order IDs and database results out of model requests. Use local processing if the text cannot be safely reduced. Do not let the model select an order or supply credentials. Reject unrecognized functions and unexpected arguments. Recheck ownership in the tool query.
+
+**Tools and evidence.** get_order_tracking reads the order, current assignment, latest authorized location and ETA. explain_order_delay compares the event timeline with a recorded estimate or documented stage threshold. Classify the observed stage for operations, such as kitchen overrun, waiting for a rider or a pickup overrun. Report stale GPS as a tracking gap. Distinguish a missed estimate from an unknown cause. Never infer traffic from a stationary rider. Before a baseline exists, do not claim lateness.
+
+**Recovery.** On timeout, quota exhaustion or invalid tool selection, route the two supported intents locally through the same tools and label the fallback in the trace. Ask for clarification if the question is ambiguous. If an authorized tool fails, say the order data is unavailable. Record tool name, mode, latency and evidence references without raw prompts or secrets. Keep AI calls outside dispatch and payment transactions.
+
+**Walkthrough and tests.** Change the order status and ask the same question again. Show a real model tool call and its result, then repeat with the provider offline. Test wrong-owner requests, fabricated status in the question, stale GPS, an unconfirmed cause, batching privacy and a late payment. Measure intent selection and factual accuracy separately. Provider keys, live quota and end-to-end behavior remain unverified.
 
 ## Decisions to take next
 
@@ -344,7 +364,6 @@ The contract requires POST /api/payments/webhook, payment.succeeded, an event ID
 | --- | --- | --- |
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
-| AI support | How do we keep tool calls scoped to the customer? | Tool failure and cross-customer tests |
 | Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
 
 ## What to capture for each decision
