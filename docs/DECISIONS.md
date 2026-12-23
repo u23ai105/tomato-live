@@ -380,7 +380,7 @@ The bonus calls for two orders on one route. Two assignments alone do not demons
 
 ## 016 · How should dispatch respond to a demand surge?
 
-**23 December 2026 · Local demand and available capacity with bounded radius expansion recommended · Awaiting selection**
+**Accepted 23 December 2026 · Local demand and available capacity with bounded radius expansion**
 
 Surge changes how dispatch searches for a rider. It never changes prices, the maximum service radius, rider capacity, route limits or the 30-second acceptance deadline. Distances and timing below are proposed settings, not competition requirements.
 
@@ -390,11 +390,29 @@ Surge changes how dispatch searches for a rider. It never changes prices, the ma
 | B. Local pressure around each pickup | PostGIS can detect a shortage near the restaurant. No fixed zone boundaries or external service. | Overlapping neighborhoods can count the same slots. Treat counts as estimates, recheck each candidate and reserve atomically. |
 | C. Predicted demand by zone | Historical demand could help position riders before a rush. | No representative historical data yet. Incorrect predictions can draw riders away from current orders. |
 
-**Recommendation B.** Within an initial 3 km of pickup, count READY orders still waiting for an offer or assignment, including the current order, and sum free slots of fresh riders after active orders and reservations. The two-order batching limit also caps usable slots. A slot may still be unsuitable for a particular route. When demand exceeds slots, search up to 5 km immediately. Otherwise start at 3 km and expand on the next retry after two seconds if no one qualifies. Always clamp both radii to the configured service maximum. If that maximum is 3 km, never offer beyond it.
+**Selection B.** Within an initial 3 km of pickup, count READY orders still waiting for an offer or assignment, including the current order, and sum free slots of fresh riders after active orders and reservations. The two-order batching limit also caps usable slots. A slot may still be unsuitable for a particular route. When demand exceeds slots, search up to 5 km immediately. Otherwise start at 3 km and expand on the next retry after two seconds if no one qualifies. Always clamp both radii to the configured service maximum. If that maximum is 3 km, never offer beyond it.
 
 **Fairness and recovery.** Process due dispatch jobs by original READY time, keeping it across retries. Give unmatched jobs a future retry time so they cannot monopolize the queue. Keep expiry work timely. Choose the nearest eligible rider at each attempt. Recheck freshness, capacity and detour limits, even under surge. If all slots are occupied, keep the order queued. Priority cannot guarantee delivery when supply never returns.
 
 **Walkthrough and verification.** With eight waiting orders and two nearby free slots, the closest compatible rider may be 3.8 km away if the closer slots fail route constraints. Verify that expansion finds that rider, but an eligible rider at 1.2 km always wins. Record demand, free slots, chosen radius and reason. Compare identical seeded runs with and without the policy using p95 time to first offer, oldest waiting order, pickup distance and capacity violations. Check edge-of-radius, zero-supply and sustained-arrival cases. No live performance claim yet.
+
+## 017 · How do we limit abuse without blocking the evaluator?
+
+**23 December 2026 · Layered rate limits recommended · Awaiting selection**
+
+| Option | Advantage | Cost or failure mode |
+| --- | --- | --- |
+| A. IP limit alone | Easy to apply before authentication. | A simulator or campus network shares an IP. One client can exhaust the allowance for every rider. |
+| B. Redis atomic token buckets | Consistent actor quotas across API replicas. | Adds memory, a network dependency and an outage policy to the single-server deployment. |
+| C. Generous Nginx IP limit plus NestJS actor limits | Isolates riders and routes with no database writes per ping or new service on A1. | In-memory counters reset on restart and multiply across API processes. Revisit B before adding replicas. |
+
+**Recommendation C.** Accept client IPs only from trusted infrastructure. Keep the API behind the proxy. Use a broad IP ceiling before JWT verification, then key bounded, idle-expiring token buckets by verified role, subject and route group. Use a monotonic clock and update each bucket synchronously. A burst spends saved tokens. Reject excess traffic with 429, Retry-After and the common JSON error format at both layers.
+
+**Starting values to test.** Allow one GPS update per second per rider with a burst of five, and five offer reads per second with a burst of ten. Keep acceptance separate so polling cannot consume its allowance. Limit open tracking streams per customer and release slots on disconnect or token expiry. Count reconnects separately from events. Give signed payments and order transitions headroom for a single busy restaurant. Verify signatures before charging any provider-specific quota. Cap actor creation by both requests and total actors per IP, allowing at least 100 riders, 300 customers and a restaurant in one call. Use atomic PostgreSQL counters for provisioning and shared AI budgets only. Fall back to local support tools on model quota exhaustion.
+
+**Sizing exercise.** For 120 seconds on one IP, assume 100 riders polling once per second, synchronized GPS every five seconds and alternating two and three orders per second. Budget seven requests per order for creation, payment, four transitions and offer acceptance. A local calculation with arrivals grouped at each second gives 16,500 requests and a peak of 221 in one second. A bucket refilling 100/s with 100 initial and maximum tokens would reject 4,500. At 500/s with 1,000 initial and maximum tokens it rejects zero. These are illustrative counts excluding tracking, retries and setup. They do not measure server capacity or proxy behavior.
+
+**Verification.** Replay through HTTPS with SSE reconnects and retries. Flood one rider's GPS endpoint, check another rider can ping and the first can still accept. Verify refill, bounded memory, proxy error format, forged forwarding headers and restart behavior. Measure legitimate 429s, CPU and p95 latency before tuning the proxy ceiling.
 
 ## Decisions to take next
 
