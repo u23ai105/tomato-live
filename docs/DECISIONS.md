@@ -360,7 +360,7 @@ POST /api/support/ask must answer location and delay questions with current data
 
 ## 015 · When should two orders share one rider route?
 
-**23 December 2026 · Enumerating feasible two-order routes recommended · Awaiting selection**
+**Accepted 23 December 2026 · Option B, multi-restaurant two-order route enumeration**
 
 The bonus calls for two orders on one route. Two assignments alone do not demonstrate a shared route. Preserve nearest-eligible dispatch, the 30-second offer window, capacity reservations and separate authorization for each customer. Do not delay an available first order to wait for a partner.
 
@@ -370,13 +370,31 @@ The bonus calls for two orders on one route. Two assignments alone do not demons
 | B. Enumerate feasible routes for two orders | Compares pickup and delivery sequences explicitly. Can handle nearby restaurants and reject long detours. | Requires ETA assumptions and revalidation if either order changes while an offer is open. |
 | C. Optimize batches across the fleet | Can consider many riders and orders together. | Waiting for a planning window risks slower first offers and conflicts with nearest-rider priority. More moving parts on A1. |
 
-**Recommendation B.** Examine fresh riders with capacity in distance order. Never bypass a closer eligible rider for a batching opportunity. For a rider carrying one order or committed to its pickup, compare routes to the remaining stops. Preserve completed stops and require each pickup before its delivery. When both pickups remain, six of the 24 permutations respect precedence. Four of those collect both orders before either delivery. The other two are sequential trips. If the first order is already aboard, only consider picking up the second before the first drop-off for a shared load.
+**Selection B.** Examine fresh riders with capacity in distance order. Never bypass a closer eligible rider for a batching opportunity. For a rider carrying one order or committed to its pickup, compare routes to the remaining stops. Preserve completed stops and require each pickup before its delivery. When both pickups remain, six of the 24 permutations respect precedence. Four of those collect both orders before either delivery. The other two are sequential trips. If the first order is already aboard, only consider picking up the second before the first drop-off for a shared load.
 
 **Proposed policy.** Start with a configurable five-minute maximum extra ETA for each customer against its remaining solo route from the same rider position and time. Respect any earlier promised deadline. Rank feasible shared routes by total remaining travel time, then smallest maximum delay and stable stop IDs. If there is no fit, use ordinary dispatch for the next eligible candidate. Never relax capacity or timeout rules. ETA predictions are estimates, not delivery guarantees.
 
 **Race handling.** A proposed route is provisional. Reserve the second slot atomically. On acceptance, lock affected orders in ID order, then the offer and rider, recheck the route version, eligibility and expiry, and save the ordered stops and assignment together. A stale proposal must be recomputed or invalidated and requeued with its reservation released once. Cancellation and delivery update only the affected stops and slot. Refresh each customer's ETA without exposing the other address.
 
 **Illustrative calculation checked by enumeration.** Use a straight road, rider at km 0, A from km 1 to 4, B from km 2 to 5, four minutes per km and a minute at each intermediate stop. Solo arrivals are 17 and 21 minutes. Only pickup A → pickup B → deliver A → deliver B meets both five-minute limits, with arrivals at 18 and 23 minutes. Moving B's destination to km −3 leaves zero acceptable shared routes. This calculation checks the example only. Integration tests for concurrent offers, cancellations, partial pickup, capacity one, GPS staleness, duplicate acceptance and route privacy remain pending.
+
+## 016 · How should dispatch respond to a demand surge?
+
+**23 December 2026 · Local demand and available capacity with bounded radius expansion recommended · Awaiting selection**
+
+Surge changes how dispatch searches for a rider. It never changes prices, the maximum service radius, rider capacity, route limits or the 30-second acceptance deadline. Distances and timing below are proposed settings, not competition requirements.
+
+| Option | Advantage | Failure mode or cost |
+| --- | --- | --- |
+| A. One citywide demand signal | A single count of waiting orders versus free slots is cheap to compute. | Spare riders across the city can hide a restaurant cluster with no nearby capacity. |
+| B. Local pressure around each pickup | PostGIS can detect a shortage near the restaurant. No fixed zone boundaries or external service. | Overlapping neighborhoods can count the same slots. Treat counts as estimates, recheck each candidate and reserve atomically. |
+| C. Predicted demand by zone | Historical demand could help position riders before a rush. | No representative historical data yet. Incorrect predictions can draw riders away from current orders. |
+
+**Recommendation B.** Within an initial 3 km of pickup, count READY orders still waiting for an offer or assignment, including the current order, and sum free slots of fresh riders after active orders and reservations. The two-order batching limit also caps usable slots. A slot may still be unsuitable for a particular route. When demand exceeds slots, search up to 5 km immediately. Otherwise start at 3 km and expand on the next retry after two seconds if no one qualifies. Always clamp both radii to the configured service maximum. If that maximum is 3 km, never offer beyond it.
+
+**Fairness and recovery.** Process due dispatch jobs by original READY time, keeping it across retries. Give unmatched jobs a future retry time so they cannot monopolize the queue. Keep expiry work timely. Choose the nearest eligible rider at each attempt. Recheck freshness, capacity and detour limits, even under surge. If all slots are occupied, keep the order queued. Priority cannot guarantee delivery when supply never returns.
+
+**Walkthrough and verification.** With eight waiting orders and two nearby free slots, the closest compatible rider may be 3.8 km away if the closer slots fail route constraints. Verify that expansion finds that rider, but an eligible rider at 1.2 km always wins. Record demand, free slots, chosen radius and reason. Compare identical seeded runs with and without the policy using p95 time to first offer, oldest waiting order, pickup distance and capacity violations. Check edge-of-radius, zero-supply and sustained-arrival cases. No live performance claim yet.
 
 ## Decisions to take next
 
