@@ -430,6 +430,22 @@ The payment foreign key includes the amount so a mismatch cannot commit. The ext
 
 **Implementation detail for 008.** One offer row changes from PENDING to ACCEPTED and becomes the assignment. A single partial unique index forbids overlap across both states. This saves a cross-table protocol but makes historical interpretation depend on the state and accepted timestamp. Record changes in order_events. SQL tests cover concurrent reservations, competing offers, rollback and expiry after a lock wait. Full dispatch integration remains pending.
 
+## 019 · Who sets the order price?
+
+**Accepted 23 December 2026 · Option C, menu checkout with isolated evaluation totals**
+
+| Choice | Advantage | Failure mode |
+| --- | --- | --- |
+| A. Accept a customer total | Simple synthetic workload | A customer can choose a lower price. |
+| B. Require menu IDs for every order | Server controls prices | A simulator with no menu discovery step cannot submit an order. |
+| C. Menu checkout plus a gated total | Supports both workflows | An exposed evaluation path could bypass pricing. Check the flag, signed actor type and restaurant environment. |
+
+The brief leaves the creation body open. Require restaurant_id and dropoff coordinates, plus exactly one of items or total. For menu checkout resolve every item against that restaurant in one query. Save names, quantities and integer unit prices on the order. Reprice only new checkouts. Direct totals are synthetic test input. Never enable the evaluation hook on a production instance.
+
+**Concurrency.** Normalize UUIDs, line order and coordinates before hashing. Acquire a transaction-scoped PostgreSQL advisory lock on the customer and key before reading creation_keys. The unique constraint remains the final guard. An advisory hash collision can serialize unrelated requests, but the full key still determines replay. Hot retries can occupy pool connections. Save the response, order and audit event together. No worker or external call runs inside this transaction.
+
+**Evidence.** test/orders.integration.cjs sends 100 parallel HTTP retries and checks for one order and one event. It changes menu prices and verifies the original response remains stable. It also verifies cross-restaurant rejection, actor isolation, admin login and disabled evaluation access. Later lifecycle states in this test use SQL fixtures until the transition endpoints exist.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |

@@ -8,13 +8,16 @@
     "test": "npm run build && node --test test/*.test.cjs",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "npm run build && node --env-file-if-exists=.env dist/db/migrate.js",
-    "test:db": "npm run build && bash test/database.sh"
+    "test:db": "npm run build && bash test/database.sh",
+    "admin:create": "npm run build && node --env-file-if-exists=.env dist/db/create-admin.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.15",
     "@nestjs/core": "^11.2.15",
+    "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.2.15",
     "@nestjs/swagger": "^11.4.8",
+    "argon2": "^0.45.3",
     "class-transformer": "^0.5.1",
     "class-validator": "^0.15.1",
     "drizzle-orm": "^0.45.4",

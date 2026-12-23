@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import {
-  check, customType, foreignKey, index, integer, jsonb, pgEnum, pgTable,
+  boolean, check, customType, foreignKey, index, integer, jsonb, pgEnum, pgTable,
   primaryKey, text, timestamp, unique, uniqueIndex, uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -14,7 +14,7 @@ export const status = pgEnum('order_status', [
   'PLACED', 'ACCEPTED', 'READY', 'PICKED_UP', 'DELIVERED', 'CANCELLED',
 ]);
 export const actors = pgTable('actors', {
-  id: id(), role: role().notNull(), login: text().unique(), passwordHash: text('password_hash'),
+  id: id(), evaluation: boolean().notNull().default(false), role: role().notNull(), login: text().unique(), passwordHash: text('password_hash'),
   createdAt: now(),
 }, t => [
   unique().on(t.id, t.role),
@@ -131,4 +131,12 @@ export const quotas = pgTable('quota_windows', {
 }, t => [
   primaryKey({ columns: [t.scope, t.windowStart] }),
   check('quota_usage', sql`${t.used} >= 0`),
+]);
+
+export const menu = pgTable('menu_items', {
+  id: id(), restaurantId: uuid().notNull().references(() => restaurants.id),
+  name: text().notNull(), pricePaise: integer().notNull(),
+}, t => [
+  unique().on(t.restaurantId, t.name),
+  check('positive_price', sql`${t.pricePaise} > 0`),
 ]);

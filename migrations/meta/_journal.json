@@ -8,6 +8,13 @@
       "when": 1798012437596,
       "tag": "0000_dispatch",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1798013216932,
+      "tag": "0001_menu",
+      "breakpoints": true
     }
   ]
 }

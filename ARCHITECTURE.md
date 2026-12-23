@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-The diagram shows the intended deployment. The HTTP bootstrap, worker loop and database schema exist today. The runtime processes still need database integration.
+The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus and orders. The worker loop still needs a database adapter.
 
 ```mermaid
 flowchart LR
@@ -28,6 +28,7 @@ One database keeps order changes and queue writes atomic. Heavy GPS writes can c
 | --- | --- |
 | actors, riders, restaurants | Role-specific foreign keys. Rider counters stay nonnegative and within capacity. |
 | rider_locations | One geography point per rider with a GiST index. Query freshness at dispatch time. |
+| menu_items | Positive integer unit prices unique by restaurant and item name. Orders retain their own snapshot. |
 | orders, creation_keys | Positive integer paise and customer-scoped retry keys tied to the correct order. |
 | payments | Event ID and order each unique. A composite foreign key requires the exact order amount. |
 | order_events | Trigger rejects row updates and deletes. Restrict database privileges separately. |
