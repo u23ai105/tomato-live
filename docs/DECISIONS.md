@@ -125,7 +125,7 @@ The owner wants a familiar language for the walkthrough. Both candidates can imp
 
 ## 004 · Which database owns orders, payments and assignments?
 
-**23 December 2026 · PostgreSQL recommended · Awaiting selection**
+**Accepted 23 December 2026 · PostgreSQL**
 
 The API and worker must agree on which rider holds each order and how much capacity remains, even if both receive a retry at the same time. The chosen database must be able to commit or undo related changes together.
 
@@ -135,13 +135,32 @@ The API and worker must agree on which rider holds each order and how much capac
 | B. MySQL with InnoDB | [Locking reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking-reads.html) and transactions can enforce both rules. An active assignments table keyed by order ID makes ownership explicit. | In this design, removing an active assignment and recording history must happen together. Test for missing history on rollback. |
 | C. MongoDB | Embedding an order's timeline can simplify order reads. | If orders and riders are separate documents, accepting an offer requires a [multi-document transaction](https://www.mongodb.com/docs/manual/core/transactions-production-consideration/). This adds replica set setup on A1. |
 
-**Recommendation.** PostgreSQL expresses both ownership and assignment history in one table. It also lets us enforce unique customer/idempotency-key pairs and unique payment event IDs in the database. We can choose the location index, job queue and TypeScript data access library independently.
+**Selection.** The owner chose PostgreSQL. It expresses both ownership and assignment history in one table. It also lets us enforce unique customer/idempotency-key pairs and unique payment event IDs in the database. We can choose the location index, job queue and TypeScript data access library independently.
 
 **Proposed acceptance flow to evaluate.** Lock the order and relevant offer in a consistent order. Check the order state, intended rider and offer state. Claim a rider slot with a conditional update that succeeds only below capacity. After any lock wait, use the current database clock to reject an expired offer. Insert the assignment and mark the offer accepted in the same transaction. Roll back all changes on a conflict. A retry of a successful acceptance must return the existing result without consuming another slot. Release each slot once when its active assignment ends.
 
 **Walkthrough exercise.** An order-level lock cannot protect the last slot when two different orders target the same rider. Explain what happens when the second [conditional update](https://www.postgresql.org/docs/current/transaction-iso.html) resumes after the first commits.
 
 **Verification pending.** Race two claims for one order, race two orders for one slot, force a rollback after claiming capacity, and hold a lock across the 30-second deadline. Check assignments and capacity together after each run.
+
+## 005 · How should NestJS access PostgreSQL?
+
+**23 December 2026 · Drizzle with parameterized SQL recommended · Awaiting selection**
+
+All four approaches can implement the dispatch guarantees. Compare the code needed for routine queries, how easy it is to inspect locking and how a developer could accidentally leave a transaction.
+
+| Choice | Advantage | Failure mode and mitigation |
+| --- | --- | --- |
+| A. [Drizzle](https://orm.drizzle.team/docs/transactions) with node-postgres | Typed routine queries and [parameterized SQL](https://orm.drizzle.team/docs/sql) for locks and conditional writes in the same transaction. | Handwritten result types can drift from SQL. Test against real PostgreSQL and review [generated migrations](https://orm.drizzle.team/docs/drizzle-kit-generate). |
+| B. [Prisma](https://www.prisma.io/docs/orm/prisma-client/queries/transactions) | Generated client simplifies routine reads and related records. | Mixing client calls and explicit locking SQL takes care. Pass the transaction client to every participating query. |
+| C. [TypeORM](https://typeorm.io/docs/advanced-topics/transactions/) | Entity repositories and query builders fit NestJS services. | An injected global repository can write outside the transaction. Use repositories from the transaction manager. |
+| D. [Direct SQL with node-postgres](https://node-postgres.com/features/transactions) | Every query and lock is visible. | More manual row mapping and transaction cleanup. Use one checked-out client per transaction and release it in a finally block. |
+
+**Recommendation.** Choose A to keep routine queries typed and the concurrency rules visible. Use a single transaction handle for offer acceptance, including any SQL fragments. Keep external network calls outside the transaction. If the owner prefers writing and maintaining all queries directly, D is the simplest alternative in terms of dependencies.
+
+**Walkthrough exercise.** An acceptance starts at second 29 and waits two seconds for a lock. PostgreSQL's [transaction timestamp](https://www.postgresql.org/docs/current/functions-datetime.html) still shows second 29. Check expires_at against clock_timestamp() in the guarded update after obtaining the relevant locks. If the update affects zero rows, roll back any provisional capacity claim.
+
+**Verification pending.** Apply migrations to an empty test database, force failure between the capacity update and assignment insert, and test the 29-to-31-second race with two connections. Assert no slot leaked and no expired offer was accepted.
 
 ## Decisions to take next
 
