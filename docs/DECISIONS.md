@@ -106,11 +106,47 @@ Allow **$50 in remaining credit** as a planning target for this configuration, i
 
 **Deployment and verification pending.** A1 is selected. No cloud resources have been provisioned for this project.
 
+## 003 · TypeScript with NestJS or Python with FastAPI?
+
+**Accepted 23 December 2026 · TypeScript with NestJS**
+
+The owner wants a familiar language for the walkthrough. Both candidates can implement the full brief. The deciding question is how easily the owner can trace a request across two processes and explain what happens when they race.
+
+| Candidate | Advantage for Tomato | Cost and likely failure |
+| --- | --- | --- |
+| TypeScript and NestJS | Explicit modules for orders, dispatch and tracking. A [standalone worker](https://docs.nestjs.com/standalone-applications) can load the same services without opening an HTTP port. | More framework wiring. TypeScript types disappear at runtime, so validate incoming requests and queued messages. Synchronous route calculations can delay other work in the same process. |
+| Python and FastAPI | Concise request models and OpenAPI setup. [Routers](https://fastapi.tiangolo.com/tutorial/bigger-applications/) keep the API easy to navigate. | Define the separate worker and queue lifecycle explicitly. [BackgroundTasks](https://fastapi.tiangolo.com/tutorial/background-tasks/) alone cannot recover dispatch jobs after a crash. Blocking calls inside async handlers can delay tracking. |
+
+**Selection.** The owner accepted NestJS. Keep separate API and worker entry points, share the order rules, and make the transaction that accepts an offer easy to find. The database and queue choices remain open.
+
+**Walkthrough exercise.** Two requests read the same rider's last available slot before either commits. Explain how this happens across asynchronous waits and separate processes. Show the database operation that allows only one assignment, then run the last-slot test.
+
+**Verification pending.** Measure combined process memory on A1, stream latency during route calculations, and recovery after a worker restart. Run the simulator from another machine.
+
+## 004 · Which database owns orders, payments and assignments?
+
+**23 December 2026 · PostgreSQL recommended · Awaiting selection**
+
+The API and worker must agree on which rider holds each order and how much capacity remains, even if both receive a retry at the same time. The chosen database must be able to commit or undo related changes together.
+
+| Choice | Strength for this workload | Cost or risk |
+| --- | --- | --- |
+| A. PostgreSQL | A [partial unique index](https://www.postgresql.org/docs/current/indexes-partial.html) can enforce one active assignment per order while retaining history. Conditional updates can safely claim capacity. | Hot rider rows can queue behind locks. Use consistent lock order, short transactions and bounded retries for deadlocks. |
+| B. MySQL with InnoDB | [Locking reads](https://dev.mysql.com/doc/refman/8.4/en/innodb-locking-reads.html) and transactions can enforce both rules. An active assignments table keyed by order ID makes ownership explicit. | In this design, removing an active assignment and recording history must happen together. Test for missing history on rollback. |
+| C. MongoDB | Embedding an order's timeline can simplify order reads. | If orders and riders are separate documents, accepting an offer requires a [multi-document transaction](https://www.mongodb.com/docs/manual/core/transactions-production-consideration/). This adds replica set setup on A1. |
+
+**Recommendation.** PostgreSQL expresses both ownership and assignment history in one table. It also lets us enforce unique customer/idempotency-key pairs and unique payment event IDs in the database. We can choose the location index, job queue and TypeScript data access library independently.
+
+**Proposed acceptance flow to evaluate.** Lock the order and relevant offer in a consistent order. Check the order state, intended rider and offer state. Claim a rider slot with a conditional update that succeeds only below capacity. After any lock wait, use the current database clock to reject an expired offer. Insert the assignment and mark the offer accepted in the same transaction. Roll back all changes on a conflict. A retry of a successful acceptance must return the existing result without consuming another slot. Release each slot once when its active assignment ends.
+
+**Walkthrough exercise.** An order-level lock cannot protect the last slot when two different orders target the same rider. Explain what happens when the second [conditional update](https://www.postgresql.org/docs/current/transaction-iso.html) resumes after the first commits.
+
+**Verification pending.** Race two claims for one order, race two orders for one slot, force a rollback after claiming capacity, and hold a lock across the 30-second deadline. Check assignments and capacity together after each run.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |
 | --- | --- | --- |
-| Runtime and framework | Which stack can the owner explain and debug under pressure? | Familiarity, transaction control, validation, OpenAPI and streaming support |
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
 | Persistence and concurrency | How do we enforce one assignment per order and capacity across orders? | Database invariants, lock order, conflicting transactions and rollback tests |
