@@ -222,7 +222,7 @@ Two workers may pick the same rider for different orders. A worker may also retr
 
 ## 009 · How should customers receive live tracking updates?
 
-**23 December 2026 · Server-sent events recommended · Awaiting selection**
+**Accepted 23 December 2026 · SSE with PostgreSQL LISTEN/NOTIFY and snapshot recovery**
 
 Riders already submit pings over HTTP. The tracking connection only has to carry updates from the server to the customer. Both options satisfy the brief.
 
@@ -231,11 +231,29 @@ Riders already submit pings over HTTP. The tracking connection only has to carry
 | A. [Server-sent events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events) at GET /api/orders/:id/track | Matches the supplied HTTP route and is easy to inspect with curl -N. One stream can deliver status, position and ETA. | Proxies can buffer events. Browser [EventSource](https://developer.mozilla.org/en-US/docs/Web/API/EventSource/EventSource) cannot set a custom bearer header. Use streaming fetch with explicit reconnect for the dashboard. |
 | B. [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API) | Two-way messaging and multiple subscriptions on one connection can help an interactive fleet dashboard. | Define message formats, authenticate each subscription and handle reconnects, resubscription and stale state. |
 
-**Recommendation.** Use A. Validate the bearer JWT and order ownership before opening the stream. Start with a current snapshot. Send timestamped updates with the latest known position, status and ETA when available. Mark stale data, withhold an unsupported ETA and stop disclosing rider movement at delivery or cancellation. Never include the other customer's destination on a batched route. Close at token expiry and require fresh authorization on reconnect.
+**Selection.** The owner accepted A. Validate the bearer JWT and order ownership before opening the stream. Start with a current snapshot. Send timestamped updates with the latest known position, status and ETA when available. Mark stale data, withhold an unsupported ETA and stop disclosing rider movement at delivery or cancellation. Never include the other customer's destination on a batched route. Close at token expiry and require fresh authorization on reconnect.
 
-**Proposed delivery path.** Each API process maintains one dedicated PostgreSQL [LISTEN](https://www.postgresql.org/docs/current/sql-listen.html) connection. Use transactional notifications as hints to refresh current state for locally subscribed orders. Avoid a database connection per customer. Subscribe before fetching the snapshot and handle notifications received during the read. Refresh active subscriptions after listener recovery. Discard older revisions. A fresh snapshot restores the latest state after a gap without promising every historical GPS ping.
+**Delivery path.** Each API process maintains one dedicated PostgreSQL [LISTEN](https://www.postgresql.org/docs/current/sql-listen.html) connection. Use transactional notifications as hints to refresh current state for locally subscribed orders. Avoid a database connection per customer. Subscribe before fetching the snapshot and handle notifications received during the read. Refresh active subscriptions after listener recovery. Discard older revisions. A fresh snapshot restores the latest state after a gap without promising every historical GPS ping.
 
 **Walkthrough and tests.** Disable proxy buffering, send heartbeat comments and limit queued writes for slow clients. Test over the public HTTPS URL. Disconnect a customer, move the rider, change order status, then reconnect. Check the first snapshot, cross-customer denial, token expiry, batched-order privacy and termination after delivery. Restart the listener while the stream stays open and confirm state catches up.
+
+## 010 · How should we estimate arrival time?
+
+**23 December 2026 · Local estimates per remaining stop recommended · Awaiting selection**
+
+The brief requires a changing ETA. It does not specify a routing provider or promise live traffic. Keep nearest-rider selection based on pickup distance. Compute delivery ETA separately for each customer, including any earlier stops on a shared route.
+
+| Option | Benefit | Limitation |
+| --- | --- | --- |
+| A. [PostGIS distance](https://postgis.net/docs/ST_Distance.html) with a road detour factor and smoothed rider speed | Runs locally, works at arbitrary evaluation coordinates and adds no per-request charge. | A single factor cannot model a bridge, one-way street or closure. Mark the estimate as approximate and measure error. |
+| B. Self-hosted [OSRM](https://project-osrm.org/docs/v5.24.0/api/) with A as fallback | Uses a road network for route length and duration. | Requires regional map preparation, updates and extra memory on A1. Outside the map or on timeout, fall back to A. No live traffic by default. |
+| C. Managed [traffic-aware routing](https://developers.google.com/maps/documentation/routes/config_trade_offs) with A as fallback | Can reflect current traffic where supported. | Sends coordinates externally and introduces billing, quota and network dependencies. Requires a separate cost and privacy decision. |
+
+**Recommendation.** Use A behind a replaceable travel-time function. For each leg to the customer's stop, multiply geographic distance by a configurable detour factor and divide by estimated speed in consistent units. Add remaining service time at intermediate stops. Use a default speed until enough valid pings arrive, then smooth plausible speed samples. Filter GPS jumps, avoid dividing by zero and flag extended stops. Assumptions must be calibrated against completed trips.
+
+**Example for testing.** Before pickup, 1 km to the restaurant plus 2 km to the customer at a hypothetical 1.25 detour factor and 18 km/h gives 12.5 minutes of travel. With two minutes remaining at pickup, the estimate is 870 seconds. Immediately after pickup at the restaurant, only 2 km remains, giving 500 seconds. These are fixture inputs, not measured city averages.
+
+**Failure handling and verification.** Refresh on valid pings, status changes and stop reordering. A timer must mark the location stale at 60 seconds even when no further ping arrives. Return no live ETA before assignment, on missing or stale GPS, or after cancellation. Return zero at delivery. For batches, include preceding stops without exposing their coordinates. Test detours, stationary riders, GPS jumps, the stale boundary and reconnects. Compare predictions with actual arrival times and report median and p95 absolute error separately for simulated and real trips if available.
 
 ## Decisions to take next
 
@@ -243,7 +261,6 @@ Riders already submit pings over HTTP. The tracking connection only has to carry
 | --- | --- | --- |
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
-| ETA | How should estimates account for pickup, batching and stale GPS? | Known-distance examples, route order and stale-location tests |
 | Payments and support | How do we verify raw events and keep tool calls scoped to the customer? | Forgery, duplicate event, amount mismatch, tool failure and cross-customer tests |
 | Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
 
