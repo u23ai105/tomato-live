@@ -183,7 +183,7 @@ The HTTP handler must persist work for a separate worker. It never searches for 
 
 ## 007 · Where should we store the latest rider positions?
 
-**23 December 2026 · PostGIS recommended · Awaiting selection**
+**Accepted 23 December 2026 · PostGIS in PostgreSQL**
 
 The evaluator's 100 riders pinging every five seconds average 20 writes per second. A synchronized batch can deliver all 100 at once. The number of riders online during a citywide peak is unknown. Test both patterns before deciding how much traffic A1 can handle.
 
@@ -193,11 +193,32 @@ The evaluator's 100 riders pinging every five seconds average 20 writes per seco
 | B. Redis GEO for current positions | [GEOADD](https://redis.io/docs/latest/commands/geoadd/) and [GEOSEARCH](https://redis.io/docs/latest/commands/geosearch/) move location traffic off PostgreSQL. | Track freshness per rider separately. A fixed shortlist can hide an eligible rider behind stale or full riders. Expand the search as needed and check capacity in PostgreSQL. After data loss, wait for fresh pings. |
 | C. Redis GEO and PostGIS for rider positions | Redis can serve live queries while PostGIS stores sampled positions for route analysis. | Two copies can disagree. Define the live authority, reconcile missed updates, and pay the memory and operational cost of both stores. |
 
-**Recommendation.** Start with A. Store one current row per rider, separate from the row used for capacity. Update it on each valid ping using a server receipt timestamp. Use a GiST index on geography(Point, 4326), [ST_DWithin](https://postgis.net/docs/ST_DWithin.html) for the radius in meters and [ST_Distance](https://postgis.net/docs/ST_Distance.html) for the final ordering. Break equal distances by rider ID. This ranks geographic distance to pickup. Travel time needs a separate ETA decision.
+**Selection.** The owner accepted A. Store one current row per rider, separate from the row used for capacity. Update it on each valid ping using a server receipt timestamp. Use a GiST index on geography(Point, 4326), [ST_DWithin](https://postgis.net/docs/ST_DWithin.html) for the radius in meters and [ST_Distance](https://postgis.net/docs/ST_Distance.html) for the final ordering. Break equal distances by rider ID. This ranks geographic distance to pickup. Travel time needs a separate ETA decision.
 
 **Failure handling.** Exclude rows aged 60 seconds or more in the query, even if cleanup is delayed. Recheck eligibility before creating an offer and enforce capacity atomically at acceptance. If the first candidate becomes unavailable, try the next eligible candidate. A failed location read should trigger a retry. Never treat an unknown position as a valid one.
 
 **Walkthrough and tests.** Put a stale rider 100 m away, a full rider 150 m away and a free rider 250 m away. Verify the third gets the offer. Test the exact 60-second cutoff, simultaneous pings, radius boundary, ties, out-of-order updates and a new ping from an offline rider. Inspect the query plan on a realistic dataset. Revisit Redis if measured location traffic degrades dispatch after tuning.
+
+## 008 · How should competing dispatch and acceptance requests coordinate?
+
+**23 December 2026 · Short row locks, conditional updates and constraints recommended · Awaiting selection**
+
+Two workers may pick the same rider for different orders. A worker may also retry one order while an old offer expires. Queue locks protect jobs. The database must separately protect orders, offers and capacity across every API and worker process.
+
+| Choice | Strength | Trade-off |
+| --- | --- | --- |
+| A. Explicit row locks and application checks | Lock the order and rider, check their state, then write. Straightforward to trace. | Hot riders cause waits. Every writer must follow the locking protocol. |
+| B. Optimistic version checks | Update only if the record still has the version read earlier. Works well with few conflicts. | During a rush, many workers may repeatedly select the same rider and retry. Recompute eligibility after a conflict and bound retries. |
+| C. Short row locks, guarded updates and constraints | Serialize competing changes to one order. Let PostgreSQL reject excess capacity and conflicting live claims even across processes. | More transition rules and migration tests. Consistent lock order and rollback handling are essential. |
+
+**Proposed refinement to the acceptance-only capacity check in 004.** Reserve a slot when issuing an offer. Otherwise 30 simultaneous orders could all offer the same rider a single remaining slot while nearby riders sit idle. Reservations can temporarily reduce utilization if a rider ignores offers. Never hold a database transaction open during the 30-second response window.
+
+1. Find candidates with PostGIS. In a short transaction, lock the order, verify READY and the current job claim, then conditionally increment the rider's reserved count only if reserved + active < capacity. On failure try the next eligible rider. Insert the pending offer and expiry job atomically with the reservation.
+2. On acceptance, lock the order, offer and rider in [consistent order](https://www.postgresql.org/docs/current/explicit-locking.html). Check ownership, current order state and the pending offer. After lock waits, transition only if expires_at > clock_timestamp(). Convert one reservation to one active assignment in the same transaction. Return the existing result on a replay by the same rider. A losing attempt cannot change capacity.
+3. Expiry or cancellation can release a reservation only when it wins the pending-state transition. Expiry schedules the next eligible rider if the order is still READY. Delivery or allowed cancellation releases an active assignment once. A delayed expiry job must never release an accepted slot. Monitor overdue reservations and retry cleanup.
+4. Add [partial unique indexes](https://www.postgresql.org/docs/current/indexes-partial.html) for one pending offer and one active assignment per order. Use non-null counters with checks for nonnegative counts and reserved + active <= capacity. These checks cannot prove that counters match other tables. Reconcile them against pending offers and active assignments during race tests.
+
+**Walkthrough and verification.** Race duplicate jobs, different orders for the final slot, expiry against acceptance, duplicate releases and cancellation against acceptance. Hold the rider lock from second 29 through second 31 and verify the [database clock](https://www.postgresql.org/docs/current/functions-datetime.html) rejects the late claim. Assert both successful progress and zero violations using independent database connections. No tests have run yet.
 
 ## Decisions to take next
 
@@ -205,7 +226,6 @@ The evaluator's 100 riders pinging every five seconds average 20 writes per seco
 | --- | --- | --- |
 | Repository | Which public repo name should we use under u23ai105? | Correct owner, creation timestamp, history and public reachability |
 | API and permissions | Which actor can perform each action, and what do unspecified payloads mean? | Contract examples, negative role tests, money units, cancellation policy and replay responses |
-| Persistence and concurrency | How do we enforce one assignment per order and capacity across orders? | Database invariants, lock order, conflicting transactions and rollback tests |
 | Tracking and ETA | What events and estimates can we defend when a connection or GPS signal drops? | Authorized stream, reconnect test, location freshness and known-distance examples |
 | Payments and support | How do we verify raw events and keep tool calls scoped to the customer? | Forgery, duplicate event, amount mismatch, tool failure and cross-customer tests |
 | Bonus and demo | Which features improve the score without weakening mandatory behavior? | Baseline race report, measured bonus behavior and repeatable live demo |
