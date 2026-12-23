@@ -220,6 +220,8 @@ Two workers may pick the same rider for different orders. A worker may also retr
 
 **Walkthrough and verification.** Race duplicate jobs, different orders for the final slot, expiry against acceptance, duplicate releases and cancellation against acceptance. Hold the rider lock from second 29 through second 31 and verify the [database clock](https://www.postgresql.org/docs/current/functions-datetime.html) rejects the late claim. Assert both successful progress and zero violations using independent database connections. No tests have run yet.
 
+**Local implementation evidence for 006–008.** The worker commits a ten-second lease, then locks the order and checks the lease token before writing. A three-second lock timeout bounds waits. An idle worker sleeps 200 ms. An unmatched order retries after two seconds. These defaults balance polling overhead and recovery delay. The initial radius is 3 km. Optional sampled_at protects against delayed GPS writes, and server time determines presence. An acceptance requires fresh GPS and a still-live reservation. A duplicate acceptance by the same rider returns the original receipt. Timeout rotates through untried eligible riders first, then the rider with the oldest timeout to avoid permanently stranding an order. See [local test results](DEMO-AND-TESTS.md).
+
 ## 009 · How should customers receive live tracking updates?
 
 **Accepted 23 December 2026 · SSE with PostgreSQL LISTEN/NOTIFY and snapshot recovery**
@@ -338,7 +340,7 @@ The contract requires POST /api/payments/webhook, payment.succeeded, an event ID
 
 **Verification pending.** Run fixtures with whitespace changes, malformed signatures, stale and future timestamps, an incorrect amount, a freshly signed duplicate, two IDs for one order, concurrent identical requests, a lost response and a forced rollback. Assert one successful payment effect and exactly one associated success audit record.
 
-**Implementation evidence for 012 and 013, 23 December.** In test/lifecycle.integration.cjs, 12 parallel signed requests for the same order produce one success and one success audit event. A forced audit failure rolls back the payment and allows the same event to succeed on retry. Forced queue failure leaves the order ACCEPTED, and eight READY attempts after recovery produce a single job. Concurrent pickup and cancellation have one winner. Tests use seeded offers until the worker and acceptance endpoint exist. A payment that needs refund review still requires human action. The demo provider does not execute refunds.
+**Implementation evidence for 012 and 013, 23 December.** In test/lifecycle.integration.cjs, 12 parallel signed requests for the same order produce one success and one success audit event. A forced audit failure rolls back the payment and allows the same event to succeed on retry. Forced queue failure leaves the order ACCEPTED, and eight READY attempts after recovery produce a single job. Concurrent pickup and cancellation have one winner. Lifecycle tests now send GPS pings, let the worker create offers and use HTTP for acceptance. A payment that needs refund review still requires human action. The demo provider does not execute refunds.
 
 ## 014 · How should AI support answer questions without inventing order facts?
 
@@ -430,7 +432,7 @@ Order total and webhook amount use rupees externally. The brief leaves currency 
 
 The payment foreign key includes the amount so a mismatch cannot commit. The extra unique index costs storage and makes a paid total immutable while referenced. See src/money.ts and test/money.test.cjs for boundary checks.
 
-**Implementation detail for 008.** One offer row changes from PENDING to ACCEPTED and becomes the assignment. A single partial unique index forbids overlap across both states. This saves a cross-table protocol but makes historical interpretation depend on the state and accepted timestamp. Record changes in order_events. SQL tests cover concurrent reservations, competing offers, rollback and expiry after a lock wait. Full dispatch integration remains pending.
+**Implementation detail for 008.** One offer row changes from PENDING to ACCEPTED and becomes the assignment. A single partial unique index forbids overlap across both states. This saves a cross-table protocol but makes historical interpretation depend on the state and accepted timestamp. Record changes in order_events. SQL tests cover concurrent reservations, competing offers, rollback and expiry after a lock wait. The [local dispatch runs](DEMO-AND-TESTS.md) exercise this with two worker processes.
 
 ## 019 · Who sets the order price?
 
@@ -446,7 +448,7 @@ The brief leaves the creation body open. Require restaurant_id and dropoff coord
 
 **Concurrency.** Normalize UUIDs, line order and coordinates before hashing. Acquire a transaction-scoped PostgreSQL advisory lock on the customer and key before reading creation_keys. The unique constraint remains the final guard. An advisory hash collision can serialize unrelated requests, but the full key still determines replay. Hot retries can occupy pool connections. Save the response, order and audit event together. No worker or external call runs inside this transaction.
 
-**Evidence.** test/orders.integration.cjs sends 100 parallel HTTP retries and checks for one order and one event. It changes menu prices and verifies the original response remains stable. It also verifies cross-restaurant rejection, actor isolation, admin login and disabled evaluation access. Later lifecycle states in this test use SQL fixtures until the transition endpoints exist.
+**Evidence.** test/orders.integration.cjs sends 100 parallel HTTP retries and checks for one order and one event. It changes menu prices and verifies the original response remains stable. It also verifies cross-restaurant rejection, actor isolation, admin login and disabled evaluation access. This isolated retry test sets a later status directly. Separate lifecycle tests exercise the transition API.
 
 ## Decisions to take next
 

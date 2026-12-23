@@ -1,6 +1,25 @@
 # Tomato Live demo and verification plan
 
-This is a plan. No implementation or result is claimed yet. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
+The local results below cover core dispatch. The live evaluation and bonus checks remain planned. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
+
+## Local dispatch results · 23 December 2026
+
+Reproduce with `npm test`, `npm run test:db` and `npm run test:burst`. The 32 automated tests include a standalone worker with the real 30-second timeout, a lock wait crossing expiry, a superseded lease, competing workers, failed expiry-job insertion and repeated accepts. The standalone test checks that the second rider receives the offer only after the first expires and can complete delivery.
+
+The separate burst used Node 23.10.0, a loopback NestJS API, PostgreSQL 16/PostGIS 3.5 in Docker, two child worker processes and 12 concurrent HTTP workflows. One restaurant, 100 moving riders, capacity two, 300 signed payments and 300 orders. Coordinates follow a fixed pattern and IDs are random. Timing starts after actor creation and the first GPS update. The run included two GPS rounds. Deliveries were held until 200 offers were accepted, then resumed in two waves.
+
+| Measurement | Local repeat run |
+| --- | ---: |
+| Delivered | 300 of 300 |
+| First wave READY to offer, p95 | 975 ms |
+| All orders READY to offer, p95 including capacity wait | 2,998 ms |
+| Peak active per rider | 2 |
+| Waiting when first wave filled capacity | 100 |
+| Orders with multiple offers | 0 |
+| Outstanding rider slots and unfinished jobs at end | 0 |
+| Elapsed | 5.332 s |
+
+An earlier run finished in 5.185 s with overall p95 of 3,069 ms. Both passed. This short clustered burst does not establish sustained throughput on AWS. It excludes public HTTPS, tracking streams and AI calls. Run the two-minute scenario separately.
 
 ## Workload and scoring
 

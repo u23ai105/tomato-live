@@ -10,7 +10,9 @@
     "db:migrate": "npm run build && node --env-file-if-exists=.env dist/db/migrate.js",
     "test:db": "npm run build && bash test/database.sh",
     "admin:create": "npm run build && node --env-file-if-exists=.env dist/db/create-admin.js",
-    "pay:local": "node --env-file-if-exists=.env scripts/pay-local.cjs"
+    "pay:local": "node --env-file-if-exists=.env scripts/pay-local.cjs",
+    "worker": "node --env-file-if-exists=.env dist/dispatch/main.js",
+    "test:burst": "npm run build && bash test/database.sh burst"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.15",

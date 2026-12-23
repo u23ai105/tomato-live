@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { RidersController } from './dispatch/riders';
 import { LifecycleController } from './lifecycle';
 import { PaymentsController } from './payments';
 import {
@@ -40,7 +41,7 @@ class ApiErrors implements ExceptionFilter {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, EvaluationController, OrdersController, LifecycleController, PaymentsController],
+  controllers: [HealthController, AuthController, EvaluationController, OrdersController, LifecycleController, PaymentsController, RidersController],
   providers: [Database, Tokens, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}

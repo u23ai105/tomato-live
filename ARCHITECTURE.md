@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus, orders, payment confirmation and queue insertion. The worker loop still needs a database adapter.
+The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus, orders, payment confirmation and queue insertion. The separate worker consumes PostgreSQL jobs. Nginx and SSE remain planned.
 
 ```mermaid
 flowchart LR
@@ -42,4 +42,14 @@ Database checks alone cannot ensure every offer reserves a slot. A transaction m
 
 Both payment and status transactions lock the order first. A successful payment commits a payment row and an audit event. The restaurant separately checks for that row under the same lock. If cancellation arrives first, a later payment records refund review. If payment arrives first, cancellation flags that payment. Neither path reopens a cancelled order.
 
-READY inserts a dispatch job in the order transaction. An insert failure rolls the status back to ACCEPTED. Cancellation closes active work, clears leases and releases any live claim. Pickup and delivery operate on the assigned rider's stops and increment the route version. Other orders on the same route retain their slots. See [HTTP race tests](test/lifecycle.integration.cjs) for the failure injections and fixture boundaries.
+READY inserts a dispatch job in the order transaction. An insert failure rolls the status back to ACCEPTED. Cancellation closes active work, clears leases and releases any live claim. Pickup and delivery operate on the assigned rider's stops and increment the route version. Other orders on the same route retain their slots. See [HTTP race tests](test/lifecycle.integration.cjs) for the failure injections and dispatch paths.
+
+## Dispatch and location writes
+
+Each GPS ping uses one parameterized upsert keyed by rider ID. It updates a GiST-indexed geography point without modifying the capacity row. This avoids growing a GPS history table and lets pings proceed during capacity changes. Index updates and PostgreSQL vacuum still cost I/O. A missing or 60-second-old ping makes a rider ineligible without a cleanup process.
+
+The worker claims one job with SKIP LOCKED and commits a 10-second lease. Processing locks the order and rechecks the job token and lease under lock. A worker resuming after a takeover cannot use its old token. Expiry jobs have priority, followed by original READY time. Idle workers sleep 200 ms. No-match attempts release their lease and retry after two seconds.
+
+PostGIS filters by radius and ranks untried candidates by distance and rider ID. After every eligible rider has timed out, the oldest timeout goes first. Locking the nearest rider can cause short waits during a burst. Recheck freshness, radius and capacity before inserting a reservation, offer and expiry job in one transaction. Dispatch currently caps concurrent orders at two or the configured capacity, whichever is smaller. Stops are appended in acceptance order. Detour-aware optimization and surge expansion are future work.
+
+The acceptance endpoint locks order, offer and rider before checking the database clock. A successful transition transfers one reserved slot into active use and closes the expiry job. Pending offers disappear from reads at their deadline even during a worker outage. The worker must recover to release timed-out reservations and reassign orders. Stopping all workers leaves READY jobs durable but delays offers.

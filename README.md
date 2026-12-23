@@ -71,15 +71,26 @@ Call `POST /api/orders/{id}/status` using the appropriate bearer token and a JSO
 | Customer | PLACED → CANCELLED |
 | Owning restaurant or admin | Cancel through READY with a nonblank reason, e.g. `{"status":"CANCELLED","reason":"Kitchen closed"}` |
 
-READY persists a queue job. Until the dispatch worker is connected, manual API demos stop here. Rider transitions are tested using database fixtures for assignments. Paid cancellations and payments arriving after cancellation are flagged for refund review. The mock provider has no refund endpoint.
+READY persists a queue job. Paid cancellations and payments arriving after cancellation are flagged for refund review. The mock provider has no refund endpoint.
+
+## Dispatch walkthrough
+
+Run `npm run worker` in a second terminal after building and migrating. The API and worker must share DATABASE_URL. Set DISPATCH_RADIUS_METERS to the maximum pickup distance (default 3000). Start more worker processes with the same command to exercise competing claims.
+
+1. Using the rider token, send `POST /api/riders/{id}/location` with `{"lat":21.17,"lng":72.83}` every five seconds. Optional sampled_at accepts ISO timestamps with a timezone. Older samples, repeats and samples more than five seconds ahead return updated=false. The database uses server receipt time for presence and excludes riders silent for 60 seconds.
+2. Create, pay, accept and mark an order READY at a restaurant near the rider. Poll `GET /api/riders/{id}/offers` with the rider token. The offers array contains offer_id and order_id.
+3. Call `POST /api/riders/{id}/offers/{offerId}/accept` within 30 seconds. A successful retry returns the same receipt. For a timeout demo, keep two riders online and let the first offer expire. The next eligible rider receives a new offer. The previous offer returns 409.
+4. With the assigned rider token, post PICKED_UP and then DELIVERED to the order status endpoint. The rider slot becomes free after delivery.
+
+Run `npm run test:burst` with Docker for an isolated local 300-order stress test with 100 moving riders, signed payments, two workers and two waves of deliveries. The test inspects the database for invariant violations. It uses a separate temporary database and never needs deployment credentials.
 
 ## Implementation status
 
 - Working locally — HTTP bootstrap, validation configuration, common error filter, liveness and OpenAPI.
-- Tested in isolation — worker polling, interruption during backoff and shutdown during a job. No queue adapter or standalone worker command yet.
+- Tested locally — standalone dispatch worker, GPS ingestion, nearest-rider selection, acceptance, timeout, reassignment and delivery.
 - Tested against PostgreSQL/PostGIS — schema, monetary representation, spatial search, concurrent claims, rollback and expiry checks.
 - Tested over HTTP — JWT login, evaluation actors, restaurant menus, order creation, idempotency, scoped reads, signed payments and status transitions.
-- Planned — location ingestion, dispatch, SSE, support tools, batching, surge handling, throttling and simulator.
+- Planned — SSE, support tools, batching, surge handling, throttling and simulator.
 
 No live deployment yet. Keep private configuration in the ignored .env file.
 
@@ -96,3 +107,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex added JWT authentication, evaluation provisioning, menu pricing and order creation, then ran concurrent HTTP and database tests.
 
 23 December 2026 — Codex implemented the payment webhook, lifecycle transactions and local payment helper, and exercised concurrent transitions and rollback with PostgreSQL.
+
+23 December 2026 — Codex implemented rider pings, offer handling, lease recovery and the standalone worker. It ran timeout, concurrency and [300-order local burst tests](docs/DEMO-AND-TESTS.md).

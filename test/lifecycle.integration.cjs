@@ -127,24 +127,33 @@ test('cancellation and payment converge on refund review in either order and in 
   }
 });
 
-// The worker and offer acceptance endpoint are separate milestones.
-async function claim(pending = false) {
+const { DispatchQueue } = require('../dist/dispatch/queue');
+const { Database } = require('../dist/db/database');
+const queue = () => new DispatchQueue(app.get(Database));
+const ping = (who, point = near) => post('/riders/' + who.id + '/location', who, point, 200);
+const accept = (who, offerId, expected = 200) =>
+  post('/riders/' + who.id + '/offers/' + offerId + '/accept', who, {}, expected);
+async function list(who) {
+  const response = await fetch(base + '/riders/' + who.id + '/offers', {
+    headers: { Authorization: 'Bearer ' + who.token },
+  });
+  assert.equal(response.status, 200);
+  return (await response.json()).offers;
+}
+async function ready() {
   const id = await place();
   await pay(event(id));
   await change(id, shop, 'ACCEPTED');
   await change(id, shop, 'READY');
-  await query('UPDATE dispatch_jobs SET finished_at=now() WHERE order_id=$1', id);
-  const offer = await row(`INSERT INTO offers(order_id,rider_id,state,offered_at,expires_at,accepted_at,route_version)
-    VALUES ($1,$2,$3,now(),now()+interval '30 seconds',CASE WHEN $4 THEN NULL ELSE now() END,0) RETURNING id`,
-    id, rider.id, pending ? 'PENDING' : 'ACCEPTED', pending);
-  if (pending) {
-    await query('UPDATE riders SET reserved=reserved+1 WHERE id=$1', rider.id);
-    await query("INSERT INTO dispatch_jobs(order_id,offer_id,kind) VALUES ($1,$2,'EXPIRE')", id, offer.id);
-  } else {
-    await query('UPDATE riders SET active=active+1 WHERE id=$1', rider.id);
-    await query(`INSERT INTO route_stops(rider_id,offer_id,kind,sequence) VALUES
-      ($1,$2,'PICKUP',1), ($1,$2,'DROPOFF',2)`, rider.id, offer.id);
-  }
+  return id;
+}
+async function claim(pending = false) {
+  await ping(rider);
+  const id = await ready();
+  assert.equal(await queue().processNext(), true);
+  const [offer] = await list(rider);
+  assert.equal(offer.order_id, id);
+  if (!pending) await accept(rider, offer.offer_id);
   return id;
 }
 const slots = () => row('SELECT active,reserved FROM riders WHERE id=$1', rider.id);
@@ -224,4 +233,141 @@ test('local payment helper signs the same request bytes as the API expects', asy
   assert.match(stdout, /^200 /);
   await assert.rejects(run(process.execPath, args, options), err => /^409 /.test(err.stdout));
   await change(id, shop, 'ACCEPTED');
+});
+
+const cancel = id => change(id, shop, 'CANCELLED', 200, 'Test cleanup');
+const farther = { lat: near.lat + 0.005, lng: near.lng };
+const wait = require('node:timers/promises').setTimeout;
+
+test('location ownership, update ordering, 60-second cutoff, radius and return online', async () => {
+  await post('/riders/' + rider.id + '/location', otherRider, near, 404);
+  await post('/riders/' + rider.id + '/location', buyer, near, 403);
+  await post('/riders/' + rider.id + '/location', rider, { ...near, lng: 200 }, 400);
+  await ping(rider);
+  const late = await ping(rider, { ...farther, sampled_at: new Date(Date.now()-5000).toISOString() });
+  assert.equal(late.updated, false);
+  assert.equal((await row('SELECT ST_Y(position::geometry) lat FROM rider_locations WHERE rider_id=$1', rider.id)).lat, near.lat);
+  await ping(otherRider, { ...near, lat: near.lat + 1 });
+  await query("UPDATE rider_locations SET seen_at=now()-interval '60 seconds' WHERE rider_id=$1", rider.id);
+  const id = await ready();
+  await queue().processNext();
+  assert.deepEqual(await list(rider), []);
+  assert.deepEqual(await list(otherRider), []);
+  assert.equal((await row('SELECT finished_at FROM dispatch_jobs WHERE order_id=$1', id)).finished_at, null);
+  await ping(otherRider, farther);
+  await query('UPDATE dispatch_jobs SET due_at=now() WHERE order_id=$1', id);
+  await queue().processNext();
+  assert.equal((await list(otherRider))[0].order_id, id);
+  await cancel(id);
+  await ping(rider);
+  const next = await ready();
+  await queue().processNext();
+  assert.equal((await list(rider))[0].order_id, next);
+  await cancel(next);
+});
+
+test('lease recovery fences an old claimant and rollback restores a failed reservation', async () => {
+  await ping(rider);
+  const id = await ready();
+  const first = queue(), second = queue();
+  const lost = await first.claim();
+  await query("UPDATE dispatch_jobs SET lease_until=now()-interval '1 second' WHERE id=$1", lost.id);
+  const replacement = await second.claim();
+  assert.equal(lost.id, replacement.id);
+  assert.notEqual(lost.claim_token, replacement.claim_token);
+  await first.process(lost);
+  assert.deepEqual(await list(rider), []);
+  await query("ALTER TABLE dispatch_jobs ADD CONSTRAINT reject_expiry CHECK(kind<>'EXPIRE') NOT VALID");
+  try {
+    await assert.rejects(second.process(replacement), err => err.cause?.constraint === 'reject_expiry');
+    assert.deepEqual(await slots(), { active: 0, reserved: 0 });
+    assert.deepEqual(await list(rider), []);
+  } finally {
+    await query('ALTER TABLE dispatch_jobs DROP CONSTRAINT reject_expiry');
+  }
+  await second.process(replacement);
+  assert.equal((await list(rider)).length, 1);
+  await cancel(id);
+});
+
+test('concurrent workers respect two capacities, and racing HTTP accepts consume each slot once', async () => {
+  await ping(rider);
+  await ping(otherRider, farther);
+  const ids = await Promise.all(Array.from({ length: 8 }, ready));
+  await Promise.all(Array.from({ length: 12 }, () => queue().processNext()));
+  const [a,b] = await Promise.all([list(rider), list(otherRider)]);
+  assert.equal(a.length, 2);
+  assert.equal(b.length, 2);
+  assert.equal(new Set([...a,...b].map(f => f.order_id)).size, 4);
+  await accept(otherRider, a[0].offer_id, 404);
+  await post('/riders/' + rider.id + '/offers/' + a[0].offer_id + '/accept', otherRider, {}, 404);
+  await Promise.all([[rider,a],[otherRider,b]].flatMap(([who,offers]) =>
+    offers.flatMap(offer => Array.from({ length: 5 }, () => accept(who, offer.offer_id)))));
+  const counts = await query('SELECT active,reserved FROM riders WHERE id=ANY($1::uuid[])', [rider.id,otherRider.id]);
+  assert.deepEqual(counts.rows, [{ active: 2,reserved: 0 },{ active: 2,reserved: 0 }]);
+  assert.equal((await query("SELECT * FROM order_events WHERE order_id=ANY($1::uuid[]) AND kind='RIDER_ASSIGNED'", ids)).rowCount, 4);
+  assert.equal((await query('SELECT * FROM route_stops WHERE completed_at IS NULL')).rowCount, 8);
+  await Promise.all(ids.map(cancel));
+  assert.equal((await query('SELECT * FROM riders WHERE active+reserved<>0')).rowCount, 0);
+  assert.equal((await query('SELECT * FROM dispatch_jobs WHERE finished_at IS NULL')).rowCount, 0);
+});
+
+test('acceptance waiting on rider lock loses after deadline even with expiry worker stopped', async () => {
+  await ping(rider);
+  const id = await ready();
+  await queue().processNext();
+  const [offer] = await list(rider);
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM riders WHERE id=$1 FOR UPDATE', [rider.id]);
+    await query(`UPDATE offers SET offered_at=now()-interval '29 seconds',
+      expires_at=now()+interval '1 second' WHERE id=$1`, offer.offer_id);
+    const pending = accept(rider, offer.offer_id, 409);
+    await wait(1150);
+    await client.query('COMMIT');
+    await pending;
+  } finally {
+    await client.query('ROLLBACK');
+    client.release();
+  }
+  assert.deepEqual(await list(rider), []);
+  assert.deepEqual(await slots(), { active: 0, reserved: 1 });
+  await cancel(id);
+});
+
+test('standalone worker expires the real 30-second offer and reassigns to next nearest rider', { timeout: 50000 }, async () => {
+  const { spawn } = require('node:child_process');
+  const { once } = require('node:events');
+  await ping(rider);
+  await ping(otherRider, farther);
+  const id = await ready();
+  const worker = spawn(process.execPath, ['dist/dispatch/main.js'], { stdio: 'inherit' });
+  const exited = once(worker, 'exit');
+  async function waitForOffer(who, timeout) {
+    const deadline = Date.now() + timeout;
+    while (Date.now() < deadline) {
+      const [offer] = await list(who);
+      if (offer) return offer;
+      await wait(200);
+    }
+    assert.fail('No offer before timeout');
+  }
+  try {
+    const first = await waitForOffer(rider, 6000);
+    assert.equal(first.order_id, id);
+    const second = await waitForOffer(otherRider, 37000);
+    assert.equal(second.order_id, id);
+    const interval = await row(`SELECT current.offered_at >= prior.expires_at AS after_deadline,
+      prior.state FROM offers prior,offers current WHERE prior.id=$1 AND current.id=$2`, first.offer_id, second.offer_id);
+    assert.deepEqual(interval, { after_deadline: true, state: 'EXPIRED' });
+    await accept(rider, first.offer_id, 409);
+    await accept(otherRider, second.offer_id);
+    assert.deepEqual(await slots(), { active: 0, reserved: 0 });
+    await change(id, otherRider, 'PICKED_UP');
+    await change(id, otherRider, 'DELIVERED');
+  } finally {
+    worker.kill('SIGTERM');
+    await exited;
+  }
 });
