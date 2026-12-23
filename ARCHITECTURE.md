@@ -1,6 +1,6 @@
 # Tomato Live architecture
 
-The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus, orders, payment confirmation and queue insertion. The separate worker consumes PostgreSQL jobs. Nginx and SSE remain planned.
+The diagram shows the intended deployment. The API uses PostgreSQL for logins, actor provisioning, menus, orders, payment confirmation and queue insertion. The separate worker consumes PostgreSQL jobs. The API streams customer updates through SSE. The Nginx example is tested locally.
 
 ```mermaid
 flowchart LR
@@ -53,3 +53,15 @@ The worker claims one job with SKIP LOCKED and commits a 10-second lease. Proces
 PostGIS filters by radius and ranks untried candidates by distance and rider ID. After every eligible rider has timed out, the oldest timeout goes first. Locking the nearest rider can cause short waits during a burst. Recheck freshness, radius and capacity before inserting a reservation, offer and expiry job in one transaction. Dispatch currently caps concurrent orders at two or the configured capacity, whichever is smaller. Stops are appended in acceptance order. Detour-aware optimization and surge expansion are future work.
 
 The acceptance endpoint locks order, offer and rider before checking the database clock. A successful transition transfers one reserved slot into active use and closes the expiry job. Pending offers disappear from reads at their deadline even during a worker outage. The worker must recover to release timed-out reservations and reassign orders. Stopping all workers leaves READY jobs durable but delays offers.
+
+## Live tracking and backpressure
+
+PostgreSQL triggers emit only affected order IDs on commit. One dedicated listener per API instance wakes local subscribers. A feed shared by viewers of the same order permits only one in-flight read and coalesces new hints into a follow-up read. Each refresh reads the assignment, remaining route and position from one database snapshot. Other addresses stay inside the SQL query. The customer ID is checked before sending headers and again in each read.
+
+A timer removes the position and ETA 60 seconds after the latest ping. A heartbeat and refresh every 15 seconds bound recovery time if hints are missed. Reconnection to PostgreSQL refreshes all active feeds. Slow clients with more than 64 KiB already queued are disconnected. Clients recover with a fresh snapshot. Closing the last connection removes the feed and timers.
+
+The GPS update trigger smooths plausible speed samples with weights of 65% previous speed and 35% new speed, stored as integer m/s. Subsecond samples and speed outliers do not change the speed estimate. A ping after a gap of at least 60 seconds resets it. Movement under three metres over successive samples for at least 90 seconds flags a stop. Route distances stop at the subscribed customer's drop-off. The estimates assume road detours and fixed service times. They need calibration with real trips.
+
+## Abuse controls
+
+An IP limit applies before authentication and an interceptor charges the verified principal and route group after guards. A GPS flood cannot drain the acceptance bucket. The API bounds key counts and removes idle entries under memory pressure. A saturated map rejects new keys instead of evicting active ones. A single-process design avoids storage writes per request. Multiple API replicas would multiply these local allowances. Move the actor buckets to a shared store before scaling out.

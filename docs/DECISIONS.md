@@ -257,6 +257,8 @@ The brief requires a changing ETA. It does not specify a routing provider or pro
 
 **Failure handling and verification.** Refresh on valid pings, status changes and stop reordering. A timer must mark the location stale at 60 seconds even when no further ping arrives. Return no live ETA before assignment, on missing or stale GPS, or after cancellation. Return zero at delivery. For batches, include preceding stops without exposing their coordinates. Test detours, stationary riders, GPS jumps, the stale boundary and reconnects. Compare predictions with actual arrival times and report median and p95 absolute error separately for simulated and real trips if available.
 
+**Implementation evidence for 009 and 010, 23 December.** The tracking migration emits committed order IDs from changes to location, route version and order history. The gateway reads only subscribed orders, shares one feed per order, and refreshes after reconnect. A 15-second heartbeat doubles as recovery from missed notifications. Local tests terminate the PostgreSQL listener and a customer socket, verify authorization on reconnect, and check stale GPS, extended stops, speed filtering, ETA changes and terminal privacy. The stale test moves the server timestamp to 59 seconds ago and waits for the actual timer. These are correctness tests. ETA accuracy on real roads and public network latency remain unknown.
+
 ## 011 · How should we authenticate actors and authorize each request?
 
 **Accepted 23 December 2026 · Locally issued access JWTs with role and ownership checks**
@@ -417,6 +419,8 @@ Surge changes how dispatch searches for a rider. It never changes prices, the ma
 **Sizing exercise.** For 120 seconds on one IP, assume 100 riders polling once per second, synchronized GPS every five seconds and alternating two and three orders per second. Budget seven requests per order for creation, payment, four transitions and offer acceptance. A local calculation with arrivals grouped at each second gives 16,500 requests and a peak of 221 in one second. A bucket refilling 100/s with 100 initial and maximum tokens would reject 4,500. At 500/s with 1,000 initial and maximum tokens it rejects zero. These are illustrative counts excluding tracking, retries and setup. They do not measure server capacity or proxy behavior.
 
 **Verification.** Replay through HTTPS with SSE reconnects and retries. Flood one rider's GPS endpoint, check another rider can ping and the first can still accept. Verify refill, bounded memory, proxy error format, forged forwarding headers and restart behavior. Measure legitimate 429s, CPU and p95 latency before tuning the proxy ceiling.
+
+**Implementation evidence for 017, 23 December.** A Nest interceptor runs after JWT or payment signature checks. Grouping by operation isolates offer acceptance from GPS and poll floods. Middleware provides a broad IP limit even without Nginx. The client-visible contract is HTTP 429 with Retry-After seconds and a JSON error. The TLS proxy test temporarily lowers the edge rate to force rejection without sending thousands of requests. GPS tests use independent riders so adjacent scenarios do not accidentally share a depleted bucket. The simulator ran with the normal API limits enabled. The separate AI provider budget belongs to the support integration.
 
 ## 018 · How should we represent money?
 

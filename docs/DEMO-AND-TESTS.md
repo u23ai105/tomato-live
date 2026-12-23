@@ -2,7 +2,23 @@
 
 The local results below cover core dispatch. The live evaluation and bonus checks remain planned. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
 
-## Local dispatch results · 23 December 2026
+## Live tracking and rate-limit tests · 23 December 2026
+
+These local runs used Node 23.10.0, two worker processes, one NestJS API and a disposable PostgreSQL 16/PostGIS 3.5 container. The CLI sends actor, location, creation, webhook, status, poll and acceptance requests through HTTP. Each order has its own authenticated SSE subscription. GPS updates use deterministic synthetic movement. Order IDs and credentials are random. No throttling exceptions were enabled.
+
+| Scenario | Delivered | Completed streams | GPS rounds | SSE messages | Position changes | Elapsed |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `npm run simulate` | 200 | 200 | 3 | 2,400 | 400 | 10.61 s |
+| `npm run simulate -- --orders 300` | 300 | 300 | 5 | 3,699 | 600 | 20.34 s |
+| `npm run simulate -- --orders 300 --seconds 120` | 300 | 300 | 27 | 3,921 | 714 | 130.23 s |
+
+The sustained run scheduled arrivals over 120 seconds and allowed outstanding deliveries to finish. It sent 17,901 ordinary HTTP requests in addition to SSE. Position changes count observations across streams, including two customers observing one rider. No duplicate offers, rider capacity violation, outstanding rider slot, open route stop or unfinished job remained. The local simulator tests the state machine with synthetic movement. Travel and service timing are accelerated, so elapsed time cannot validate road ETA accuracy.
+
+The separate `npm run test:burst` regression with API limits enabled recorded 1,227 ms first-wave p95 and 3,279 ms overall p95 including capacity wait. 200 slots filled, 100 orders waited and all 300 completed in 5.652 seconds. This test deliberately excludes SSE to isolate dispatch behavior.
+
+The local TLS test ran a temporary Nginx container with a disposable certificate and a lowered IP ceiling. A live SSE snapshot arrived before the client timeout. A burst using varying forwarded IP headers produced JSON 429 and Retry-After. Reproduce with `npm run test:proxy` on Docker Desktop. Public HTTPS and deployment measurements remain pending.
+
+## Earlier local dispatch results · 23 December 2026
 
 Reproduce with `npm test`, `npm run test:db` and `npm run test:burst`. The 32 automated tests include a standalone worker with the real 30-second timeout, a lock wait crossing expiry, a superseded lease, competing workers, failed expiry-job insertion and repeated accepts. The standalone test checks that the second rider receives the offer only after the first expires and can complete delivery.
 

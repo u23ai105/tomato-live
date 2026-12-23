@@ -1,3 +1,4 @@
+import { Limit } from './limits';
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, HttpCode,
   NotFoundException, Param, ParseUUIDPipe, Post,
@@ -34,6 +35,7 @@ export class LifecycleController {
 
   @Post(':id/status') @HttpCode(200) @Roles('customer', 'restaurant', 'rider', 'admin')
   @ApiOkResponse({ type: OrderResponse })
+  @Limit('status')
   async change(@Param('id', ParseUUIDPipe) id: string, @Body() body: ChangeStatus, @Actor() actor: Principal) {
     const target = body.status;
     const rule = rules[target];

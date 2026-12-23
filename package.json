@@ -12,7 +12,10 @@
     "admin:create": "npm run build && node --env-file-if-exists=.env dist/db/create-admin.js",
     "pay:local": "node --env-file-if-exists=.env scripts/pay-local.cjs",
     "worker": "node --env-file-if-exists=.env dist/dispatch/main.js",
-    "test:burst": "npm run build && bash test/database.sh burst"
+    "test:burst": "npm run build && bash test/database.sh burst",
+    "simulate": "npm run build && bash test/database.sh simulate",
+    "simulate:api": "node --env-file-if-exists=.env scripts/run-simulator.mjs",
+    "test:proxy": "npm run build && bash test/database.sh proxy"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.15",

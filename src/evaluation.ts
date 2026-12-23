@@ -1,3 +1,4 @@
+import { Limit } from './limits';
 import {
   BadRequestException, Body, Controller, HttpException, Ip, NotFoundException, Post, Res,
 } from '@nestjs/common';
@@ -25,6 +26,7 @@ export class EvaluationController {
   constructor(private database: Database, private tokens: Tokens) {}
 
   @Public() @Post('actors')
+  @Limit('eval')
   async create(@Body() body: CreateActors, @Ip() ip: string, @Res({ passthrough: true }) res: Response) {
     if (!evaluationEnabled()) throw new NotFoundException();
     const count = body.customers + body.restaurants + body.riders;

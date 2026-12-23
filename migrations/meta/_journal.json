@@ -15,6 +15,13 @@
       "when": 1798013216932,
       "tag": "0001_menu",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798024692165,
+      "tag": "0002_tracking",
+      "breakpoints": true
     }
   ]
 }

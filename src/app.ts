@@ -1,4 +1,7 @@
 import 'reflect-metadata';
+import { Gateway, TrackingController } from './tracking/gateway';
+import { Buckets, RouteLimits } from './limits';
+import type { Request, NextFunction } from 'express';
 import { RidersController } from './dispatch/riders';
 import { LifecycleController } from './lifecycle';
 import { PaymentsController } from './payments';
@@ -10,7 +13,7 @@ import { AuthController, AuthGuard, Public, Tokens } from './auth';
 import { EvaluationController } from './evaluation';
 import { OrdersController } from './orders';
 import { Database } from './db/database';
-import { APP_GUARD, NestFactory } from '@nestjs/core';
+import { APP_INTERCEPTOR, APP_GUARD, NestFactory } from '@nestjs/core';
 import { ApiOkResponse, DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { Response } from 'express';
 
@@ -41,13 +44,22 @@ class ApiErrors implements ExceptionFilter {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, EvaluationController, OrdersController, LifecycleController, PaymentsController, RidersController],
-  providers: [Database, Tokens, { provide: APP_GUARD, useClass: AuthGuard }],
+  controllers: [HealthController, AuthController, EvaluationController, OrdersController, LifecycleController, PaymentsController, RidersController, TrackingController],
+  providers: [Database, Tokens, Gateway, { provide: APP_INTERCEPTOR, useClass: RouteLimits }, { provide: APP_GUARD, useClass: AuthGuard }],
 })
 class AppModule {}
 
 export async function createApp() {
   const app = await NestFactory.create(AppModule, { rawBody: true });
+  const express = app.getHttpAdapter().getInstance();
+  if (process.env.TRUSTED_PROXY) express.set('trust proxy', process.env.TRUSTED_PROXY);
+  const ips = new Buckets(10000);
+  app.use((req: Request,res: Response,next: NextFunction) => {
+    const delay = ips.consume(req.ip ?? 'unknown', 500, 1000);
+    if (!delay) return next();
+    res.setHeader('Retry-After', String(delay));
+    res.status(429).json({ error: { code: 'TOO_MANY_REQUESTS', message: 'Rate limit exceeded' } });
+  });
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new ApiErrors());
   app.useGlobalPipes(new ValidationPipe({

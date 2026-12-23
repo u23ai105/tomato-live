@@ -1,3 +1,4 @@
+import { Limit } from './limits';
 import {
   BadRequestException, Body, CanActivate, ConflictException, Controller, ExecutionContext,
   HttpCode, Injectable, NotFoundException, Post, RawBodyRequest, ServiceUnavailableException,
@@ -59,6 +60,7 @@ export class PaymentsController {
 
   @Public() @Post('webhook') @HttpCode(200) @UseGuards(SignatureGuard)
   @ApiHeader({ name: 'X-Signature', required: true, description: 't=<seconds>,v1=<hex HMAC-SHA256>' })
+  @Limit('payment')
   async receive(@Body() body: PaymentEvent) {
     const amountPaise = toPaise(body.data.amount);
     const result = await this.database.db.transaction(async tx => {

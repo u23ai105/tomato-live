@@ -2,6 +2,19 @@
 
 Tomato Live is a food delivery backend for the India AI Open. The design separates customer requests from rider dispatch so an order can wait for capacity without holding an HTTP connection.
 
+## One-command local demo
+
+With Node.js 22.12+ and Docker running, use `npm ci` then `npm run simulate`. This starts a disposable PostgreSQL/PostGIS database, migrates it, launches the API and two worker processes, and exercises the HTTP endpoints with 200 orders, 100 moving riders and 200 customer streams. It checks assignments, capacity, route completion and queue cleanup before tearing down. No private keys or cloud account required.
+
+| Command | Scenario |
+| --- | --- |
+| `npm run simulate -- --orders 300 --seconds 120` | Spread arrivals over two minutes, then drain outstanding deliveries |
+| `npm run test:burst` | Hold deliveries at capacity, verify 100 waiting orders, then release slots |
+| `npm run test:db` | Database constraints, HTTP races, real 30-second expiry, tracking and rate limits |
+| `npm run test:proxy` | Local HTTPS through Docker Desktop Nginx with a temporary certificate and reduced edge limit |
+
+For a separate isolated deployment, set SIMULATOR_URL to its HTTPS origin and provide its PAYMENT_WEBHOOK_SECRET privately. Run `npm run simulate:api -- --orders 200 --riders 100 --streams 200`. The API-only driver uses the evaluation endpoints and leaves those test records in place. Use an empty test environment with ENABLE_EVAL=true and running workers. The database checks run only in the disposable harness. Movement uses synthetic coordinates, simplified pickup and delivery times and five-second GPS ticks.
+
 ## Run locally
 
 Use Node.js 22.12+ and npm. From the project root run
@@ -84,13 +97,36 @@ Run `npm run worker` in a second terminal after building and migrating. The API 
 
 Run `npm run test:burst` with Docker for an isolated local 300-order stress test with 100 moving riders, signed payments, two workers and two waves of deliveries. The test inspects the database for invariant violations. It uses a separate temporary database and never needs deployment credentials.
 
+## Live tracking
+
+Use a customer token for the customer's own order. In a terminal with ORDER_ID and CUSTOMER_TOKEN set, run
+
+```sh
+curl -N -H "Authorization: Bearer $CUSTOMER_TOKEN" "http://localhost:3000/api/orders/$ORDER_ID/track"
+```
+
+The server sends a current JSON snapshot in an SSE data frame on connect and refreshes it on committed changes. The [streaming fetch client](scripts/track.mjs) demonstrates bearer authentication and automatic reconnect. On a lost connection, request a fresh snapshot. Historical pings are not replayed. A 401 requires a new token. The server closes at token expiry or terminal order status.
+
+```json
+{"order_id":"<uuid>","status":"PICKED_UP","timestamp":"2026-12-23T11:00:00.000Z","rider_id":"<uuid>","location":{"lat":21.17,"lng":72.83,"seen_at":"2026-12-23T11:00:00.000Z"},"stale":false,"stationary":false,"eta_seconds":500}
+```
+
+ETA is an approximate duration from the current position through the customer’s remaining stops. It uses PostGIS distance, ETA_DETOUR_FACTOR (default 1.25), a 5 m/s fallback and smoothed movement. Intermediate pickups add 120 seconds, other drop-offs add 60. It has no road or traffic feed. Missing or stale GPS removes position and ETA. Before assignment or after cancellation ETA is null. Delivery reports zero and removes rider details.
+
+## Rate limits and proxy
+
+Each API process limits traffic per IP to 500 requests/s with an initial burst of 1,000. [Nginx configuration](deploy/nginx.conf) supplies the matching edge policy and disables proxy buffering. It listens on HTTP port 8080. Configure TLS for deployment. Keep the API port private and set TRUSTED_PROXY only to the immediate trusted proxy address or network. Forwarded headers are ignored by default.
+
+Authenticated requests also use token buckets keyed by JWT identity and operation. GPS allows one update/s with five saved tokens. Offer polling allows five/s with ten saved tokens. Acceptance has an independent ten/s allowance. A customer may open five simultaneous streams. Public login and actor provisioning use IP buckets. Signed webhooks are checked before their specific quota. See [all limits](src/limits.ts). A 429 response includes the normal error object and Retry-After in seconds. Process-local counters reset on restart. The evaluation provisioning counters are also stored in PostgreSQL.
+
 ## Implementation status
 
 - Working locally — HTTP bootstrap, validation configuration, common error filter, liveness and OpenAPI.
 - Tested locally — standalone dispatch worker, GPS ingestion, nearest-rider selection, acceptance, timeout, reassignment and delivery.
 - Tested against PostgreSQL/PostGIS — schema, monetary representation, spatial search, concurrent claims, rollback and expiry checks.
 - Tested over HTTP — JWT login, evaluation actors, restaurant menus, order creation, idempotency, scoped reads, signed payments and status transitions.
-- Planned — SSE, support tools, batching, surge handling, throttling and simulator.
+- Tested locally — SSE tracking, route-aware ETA, proxy and API limits, 200-order simulator.
+- Planned — support tools, detour-optimized batching and surge handling.
 
 No live deployment yet. Keep private configuration in the ignored .env file.
 
@@ -109,3 +145,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex implemented the payment webhook, lifecycle transactions and local payment helper, and exercised concurrent transitions and rollback with PostgreSQL.
 
 23 December 2026 — Codex implemented rider pings, offer handling, lease recovery and the standalone worker. It ran timeout, concurrency and [300-order local burst tests](docs/DEMO-AND-TESTS.md).
+
+23 December 2026 — Codex implemented the SSE gateway, ETA calculations, rate limits, Nginx example and simulator. It exercised local stream recovery, capacity, privacy and proxy behavior.

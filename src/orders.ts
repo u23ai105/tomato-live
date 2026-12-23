@@ -1,3 +1,4 @@
+import { Limit } from './limits';
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get,
   Headers, NotFoundException, Param, ParseUUIDPipe, Post,
@@ -79,6 +80,7 @@ export class OrdersController {
   @Post('orders') @Roles('customer')
   @ApiHeader({ name: 'Idempotency-Key', required: true })
   @ApiCreatedResponse({ type: OrderResponse })
+  @Limit('create')
   async create(@Actor() actor: Principal, @Headers('idempotency-key') key: string, @Body() body: CreateOrder) {
     if (!key?.trim() || key.length > 255) throw new BadRequestException('Idempotency-Key required (1–255 characters)');
     if (!!body.items === (body.total !== undefined)) throw new BadRequestException('Supply exactly one of items or total');

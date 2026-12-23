@@ -1,3 +1,4 @@
+import { Limit } from '../limits';
 import {
   Body, ConflictException, Controller, Get, HttpCode, NotFoundException, Param, ParseUUIDPipe, Post,
 } from '@nestjs/common';
@@ -32,6 +33,7 @@ export class RidersController {
   constructor(private database: Database) {}
 
   @Post('location') @HttpCode(200) @Roles('rider')
+  @Limit('location')
   async location(@Actor() actor: Principal, @Param('id', ParseUUIDPipe) id: string, @Body() ping: Ping) {
     checkOwner(actor, id);
     // Reject stale samples without renewing presence. The server owns the online clock.
@@ -49,6 +51,7 @@ export class RidersController {
   }
 
   @Get('offers') @Roles('rider') @ApiOkResponse({ type: OfferList })
+  @Limit('poll')
   async offers(@Actor() actor: Principal, @Param('id', ParseUUIDPipe) id: string) {
     checkOwner(actor, id);
     const result = await this.database.db.execute(sql`
@@ -59,6 +62,7 @@ export class RidersController {
   }
 
   @Post('offers/:offerId/accept') @Roles('rider') @HttpCode(200) @ApiOkResponse({ type: Offer })
+  @Limit('accept')
   async accept(@Actor() actor: Principal, @Param('id', ParseUUIDPipe) id: string,
     @Param('offerId', ParseUUIDPipe) offerId: string) {
     checkOwner(actor, id);

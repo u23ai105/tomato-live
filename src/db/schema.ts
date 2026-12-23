@@ -43,7 +43,7 @@ export const restaurants = pgTable('restaurants', {
 
 export const locations = pgTable('rider_locations', {
   riderId: uuid().primaryKey().references(() => riders.id), position: point().notNull(),
-  seenAt: now(), sampledAt: time(), speedMps: integer(),
+  seenAt: now(), sampledAt: time(), speedMps: integer(), stationarySince: time(),
 }, t => [index('riders_geo').using('gist', t.position)]);
 
 export const orders = pgTable('orders', {

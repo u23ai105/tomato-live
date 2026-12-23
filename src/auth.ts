@@ -1,3 +1,4 @@
+import { Limit } from './limits';
 import {
   Body, CanActivate, Controller, createParamDecorator, ExecutionContext, ForbiddenException,
   HttpCode, Injectable, Post, ServiceUnavailableException, SetMetadata, UnauthorizedException,
@@ -81,6 +82,7 @@ export class AuthController {
   constructor(private database: Database, private tokens: Tokens) {}
 
   @Public() @Post('login') @HttpCode(200)
+  @Limit('login')
   async login(@Body() body: Login) {
     const [actor] = await this.database.db.select().from(actors).where(eq(actors.login, body.login));
     if (!actor?.passwordHash || actor.evaluation || !await verify(actor.passwordHash, body.password)) {

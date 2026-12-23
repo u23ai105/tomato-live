@@ -14,7 +14,7 @@ const pool = new Pool({ connectionString: url });
 const query = (text, ...params) => pool.query(text, params);
 const row = async (...args) => (await query(...args)).rows[0];
 const near = { lat: 21.17, lng: 72.83 };
-let app, base, buyer, shop, stranger, otherShop, rider, otherRider, admin;
+let available, app, base, buyer, shop, stranger, otherShop, rider, otherRider, admin;
 
 async function post(path, actor, data, expected, headers = {}) {
   const res = await fetch(base + path, {
@@ -45,12 +45,16 @@ before(async () => {
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl() + '/api';
   const actors = await post('/eval/actors', null,
-    { customers: 2, restaurants: 2, riders: 2, near, rider_capacity: 2 }, 201);
+    { customers: 2, restaurants: 2, riders: 60, near, rider_capacity: 2 }, 201);
   [buyer, stranger] = actors.customers;
   [shop, otherShop] = actors.restaurants;
-  [rider, otherRider] = actors.riders;
+  available = actors.riders;
   const { id } = await row("INSERT INTO actors(role) VALUES ('admin') RETURNING id");
   admin = { token: app.get(require('../dist/auth').Tokens).issue(id, 'admin') };
+});
+test.beforeEach(async () => {
+  [rider,otherRider] = available.splice(0,2);
+  await query('DELETE FROM rider_locations');
 });
 after(async () => { await app?.close(); await pool.end(); });
 
@@ -370,4 +374,197 @@ test('standalone worker expires the real 30-second offer and reassigns to next n
     worker.kill('SIGTERM');
     await exited;
   }
+});
+
+const stream = (id, actor = buyer, signal = AbortSignal.timeout(15000)) => fetch(base+'/orders/'+id+'/track', {
+  signal, headers: { Authorization: 'Bearer '+actor.token },
+});
+async function snapshots(id, actor = buyer) {
+  const res = await stream(id, actor);
+  assert.equal(res.status, 200);
+  assert.match(res.headers.get('content-type'),/text\/event-stream/);
+  const reader = res.body.getReader();
+  let buffer = '';
+  return {
+    async next(predicate = () => true) {
+      for (;;) {
+        if (!buffer.includes('\n\n')) {
+          const { done, value } = await reader.read();
+          if (done) return null;
+          buffer += Buffer.from(value).toString();
+          continue;
+        }
+        const end = buffer.indexOf('\n\n');
+        const frame = buffer.slice(0,end);
+        buffer = buffer.slice(end+2);
+        if (frame.startsWith('data: ')) {
+          const data = JSON.parse(frame.slice(6));
+          if (predicate(data)) return data;
+        }
+      }
+    },
+    close: () => reader.cancel(),
+  };
+}
+
+test('SSE validates ownership, follows real pickup, location and ETA, and ends at delivery', async () => {
+  const id = await place();
+  assert.equal((await stream(id, stranger)).status,404);
+  assert.equal((await stream(id, rider)).status,403);
+  const live = await snapshots(id);
+  const initial = await live.next();
+  assert.equal(initial.status,'PLACED');
+  assert.equal(initial.eta_seconds,null);
+  await pay(event(id));
+  await change(id,shop,'ACCEPTED');
+  await live.next(d => d.status==='ACCEPTED');
+  await ping(rider,farther);
+  await change(id,shop,'READY');
+  await queue().processNext();
+  await accept(rider,(await list(rider))[0].offer_id);
+  const assigned = await live.next(d => !!d.location);
+  assert.equal(assigned.rider_id,rider.id);
+  assert.ok(assigned.eta_seconds>120);
+  await ping(rider);
+  const arrived = await live.next(d => d.location?.lat===near.lat);
+  assert.equal(arrived.eta_seconds,120);
+  await change(id,rider,'PICKED_UP');
+  assert.equal((await live.next(d => d.status==='PICKED_UP')).eta_seconds,0);
+  await change(id,rider,'DELIVERED');
+  const terminal = await live.next(d => d.status==='DELIVERED');
+  assert.equal(terminal.location,null);
+  assert.equal(terminal.rider_id,null);
+  assert.equal(terminal.eta_seconds,0);
+  assert.equal(await live.next(),null);
+});
+
+test('SSE survives listener loss, stale timer, new GPS, and cancellation', async () => {
+  const id = await claim();
+  const live = await snapshots(id);
+  assert.equal((await live.next()).location.lat,near.lat);
+  await query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name='tomato-tracking'");
+  await ping(rider,farther);
+  await live.next(d => d.location?.lat===farther.lat);
+  await query("UPDATE rider_locations SET seen_at=now()-interval '59 seconds' WHERE rider_id=$1",rider.id);
+  const stale = await live.next(d => d.stale);
+  assert.equal(stale.eta_seconds,null);
+  assert.equal(stale.location,null);
+  await ping(rider);
+  await live.next(d => !d.stale);
+  await live.close();
+  const reconnect = await snapshots(id);
+  assert.equal((await reconnect.next()).location.lat,near.lat);
+  await cancel(id);
+  const terminal = await reconnect.next(d => d.status==='CANCELLED');
+  assert.equal(terminal.location,null);
+  assert.equal(terminal.eta_seconds,null);
+  assert.equal(await reconnect.next(),null);
+});
+
+test('shared route ETA includes earlier stops without leaking another customer destination', async () => {
+  const first = await claim();
+  const second = (await post('/orders',stranger,{ restaurant_id:shop.id,dropoff:farther,total:249.99 },201,
+    { 'Idempotency-Key':randomUUID() })).id;
+  await pay(event(second));
+  await change(second,shop,'ACCEPTED');
+  await change(second,shop,'READY');
+  await queue().processNext();
+  await accept(rider,(await list(rider))[0].offer_id);
+  const a = await snapshots(first);
+  const b = await snapshots(second,stranger);
+  const one = await a.next(), two = await b.next();
+  assert.equal(one.eta_seconds,120);
+  assert.ok(two.eta_seconds>=300);
+  assert.ok(!JSON.stringify(one).includes(second) && !JSON.stringify(one).includes(String(farther.lat)));
+  assert.ok(!JSON.stringify(two).includes(first));
+  await cancel(first);
+  await b.next(data => data.eta_seconds < two.eta_seconds);
+  await cancel(second);
+  await a.close();
+  await b.close();
+});
+
+test('rate limits are isolated, return Retry-After, and leave accept usable', async () => {
+  const id = await claim(true);
+  const [offer] = await list(rider);
+  const url = base+'/riders/'+rider.id+'/location';
+  const send = i => fetch(url,{ method:'POST', body:JSON.stringify(near), headers:{
+    'Content-Type':'application/json',Authorization:'Bearer '+rider.token,'X-Forwarded-For':'192.0.2.'+i,
+  } });
+  const replies = await Promise.all(Array.from({length:8},(_,i) => send(i)));
+  const rejected = replies.find(r => r.status===429);
+  assert.ok(rejected);
+  assert.equal(rejected.headers.get('retry-after'),'1');
+  assert.equal((await rejected.json()).error.code,'TOO_MANY_REQUESTS');
+  await ping(otherRider);
+  await accept(rider,offer.offer_id);
+  await wait(1050);
+  assert.equal((await send(9)).status,200);
+  await cancel(id);
+});
+
+test('stream quota releases on disconnect and JWT expiry closes open streams', async () => {
+  const id = (await post('/orders',stranger,{restaurant_id:shop.id,dropoff:near,total:249.99},201,
+    {'Idempotency-Key':randomUUID()})).id;
+  const streams = await Promise.all(Array.from({length:5},() => snapshots(id,stranger)));
+  try {
+    assert.equal((await stream(id,stranger)).status,429);
+    await streams[0].close();
+    await wait(100);
+    const jwt = new (require('@nestjs/jwt').JwtService)();
+    const token = jwt.sign({sub:stranger.id,role:'customer',evaluation:true},{
+      secret:process.env.JWT_SECRET, issuer:'tomato-live',audience:'tomato-api',expiresIn:2,
+    });
+    const short = await snapshots(id,{token});
+    assert.equal((await short.next()).order_id,id);
+    assert.equal(await short.next(),null);
+  } finally {
+    await Promise.all(streams.map(s=>s.close()));
+    await cancel(id);
+  }
+});
+
+test('speed smoothing discards implausible jumps and tracking flags a stationary rider', async () => {
+  const id = await claim();
+  await query(`UPDATE rider_locations SET seen_at=now()-interval '5 seconds',
+    sampled_at=now()-interval '5 seconds' WHERE rider_id=$1`,rider.id);
+  await ping(rider,{...near,lat:near.lat+0.0005});
+  const speed = await row('SELECT speed_mps FROM rider_locations WHERE rider_id=$1',rider.id);
+  assert.ok(speed.speed_mps>=6 && speed.speed_mps<=8);
+  await query("UPDATE rider_locations SET seen_at=now()-interval '5 seconds' WHERE rider_id=$1",rider.id);
+  await ping(rider,{...near,lat:near.lat+0.1});
+  assert.deepEqual(await row('SELECT speed_mps FROM rider_locations WHERE rider_id=$1',rider.id),speed);
+  await query(`UPDATE rider_locations SET stationary_since=now()-interval '91 seconds',
+    seen_at=now()-interval '5 seconds' WHERE rider_id=$1`,rider.id);
+  await ping(rider,{...near,lat:near.lat+0.1});
+  const live = await snapshots(id);
+  assert.equal((await live.next()).stationary,true);
+  await live.close();
+  await cancel(id);
+});
+
+test('streaming client reconnects with authorization after its server socket closes', async () => {
+  const { track } = await import('../scripts/track.mjs');
+  const { Gateway } = require('../dist/tracking/gateway');
+  const id = await claim();
+  const controller = new AbortController();
+  const seen = [];
+  const client = track(base+'/orders/'+id+'/track', buyer.token, data => seen.push(data),
+    AbortSignal.any([controller.signal,AbortSignal.timeout(8000)]));
+  try {
+    const until = async predicate => {
+      for (let i=0;i<120;i++) {
+        if (predicate()) return;
+        await wait(40);
+      }
+      assert.fail('Expected stream update');
+    };
+    await until(()=>seen.length>0);
+    for (const res of app.get(Gateway).feeds.get(id).clients) res.destroy();
+    await ping(rider,farther);
+    await until(()=>seen.some(d=>d.location?.lat===farther.lat));
+    await cancel(id);
+    await client;
+    assert.equal(seen.at(-1).status,'CANCELLED');
+  } finally { controller.abort(); }
 });
