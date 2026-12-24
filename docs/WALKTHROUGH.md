@@ -1,5 +1,11 @@
 # Tomato Live · 20-minute engineering walkthrough
 
+## How scoring works
+
+Checked on 24 December 2026 against the [Round 2 dashboard and FAQ](https://indiaaiopen.acciojob.com/aiopen/) for the backend Build track. The project has 100 core points and up to 30 bonus points, capped at 100. Each requirement is assessed individually. Mandatory features must work through the public deployment. The brief specifies automated API tests. The [rules](https://acciojob.com/aiopen/rules) also describe reviewing commit history. The organizer has not specified how much of the repository review is automated.
+
+Project and AI walkthrough each contribute half the final score. For example, 90 core plus 20 bonus yields a project score of 100. An 80 on the walkthrough then gives 90 overall. This example is illustrative. The walkthrough starts from the three-line summary and covers the submitted code. Be ready to explain AI assistance, a mistake you caught and how you verified the correction. Check the [submission timing and locked links](DEMO-AND-TESTS.md#submission-checks) before submitting.
+
 ## Before the call
 
 Run `node test/public-check.mjs` to make six anonymous GET requests. This checks the documented routes, process liveness, dispatch readiness and admin protection without creating any orders. If it fails, capture the HTTP status and keep the local rehearsal available.

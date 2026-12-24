@@ -215,7 +215,7 @@ Follow the [rehearsal guide](WALKTHROUGH.md) with `npm run rehearse`. The separa
 
 ## Submission checks
 
-The [published rules](https://acciojob.com/aiopen/rules) say 26 December 2026 at 11:59 PM. Both Round 2 emails say 27 December at 11:59 PM. Plan against the earlier date and check the participant dashboard before submitting. The launch email says the walkthrough invitation arrives within 24 hours of submission and gives a 48-hour window to complete it. Submission alone does not qualify for ranking.
+The [Round 2 participant dashboard](https://indiaaiopen.acciojob.com/aiopen/) and its deadline FAQ both showed **Sunday 27 December 2026, 11:59 PM IST** when checked on 24 December. Both Round 2 emails agree. The [public rules](https://acciojob.com/aiopen/rules) still show 26 December at 11:59 PM. Aim to finish verification by the earlier date. The dashboard warns that links lock on submission. The invitation email says to expect a walkthrough link within 24 hours of submission and a 48-hour window to complete it. Submission alone does not qualify for ranking.
 
 - Create the public repository after the unlock. Keep genuine commits from work on each of the five days. Never backdate work.
 - Check tracked files and history for secrets. Configure the specified evaluation webhook secret only in the deployment environment. Use placeholders in .env.example and disposable test actors in documentation.
