@@ -510,6 +510,26 @@ The simulator records an assignment after a successful acceptance receipt. It ch
 
 **Cost boundary.** Keep AWS on its [Free account plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html) and EC2 on Standard CPU credits. No paid upgrade is part of this project. The account closes if the Free Plan expires or the credits run out. Avoid paid-plan upgrades, including triggers such as joining AWS Organizations. The [Groq billing tier](https://console.groq.com/docs/billing-faqs) could not be verified for the supplied key. Remove that key from the public API and default to the local classifier on the disposable dashboard. Both use the same two owner-checked tools. The local classifier trades paraphrase coverage for predictable cost and latency.
 
+## 023 · How do we know dispatch is working?
+
+**24 December 2026 · Implemented.** An API-only check misses frozen workers. A scheduled synthetic order would exercise the entire pipeline but continuously create evaluation records and require a paying test customer or a mock provider. The chosen [readiness check](../src/dispatch/health.ts) uses existing PostgreSQL state. Only a successful queue poll can refresh a worker's heartbeat, including an idle poll. One row per process and a five-second write interval cost at most about 0.4 heartbeat upserts/s for two steady workers.
+
+Readiness requires a heartbeat newer than 20 seconds, tolerating several missed writes. A due job lacking a valid lease for the current check also fails readiness if its due time is more than 90 seconds old. Scheduled capacity retries move that time forward. Liveness stays independent so a database restart does not trigger an API restart loop. A minute without a fresh poll triggers worker recovery during the next host check. The probe can miss a continually failing job that reschedules itself. Investigate attempts and oldest READY wait as well. Revisit if queues need separate worker pools or an external availability target.
+
+**Walkthrough check.** Stop both workers in the [release test](../test/release.sh). Why do eight READY orders survive and why does HTTP liveness still return 200? Compare with an unavailable database and a valid job lease.
+
+## 024 · Which network address should consume a rate limit?
+
+**24 December 2026 · Implemented.** Trusting no proxy behind Nginx merges clients under the proxy address. Trusting every forwarded address accepts client-supplied identities. The [Express proxy guide](https://expressjs.com/en/guide/behind-proxies.html) distinguishes numeric hops from string addresses. Reading the environment value as the string “1” did not select a numeric hop. The API now passes the number 1 in this deployment. Nginx overwrites the forwarding chain and only Nginx publishes ports. Keep the default untrusted for direct connections. Revisit before adding ingress paths of unequal length.
+
+The edge rejects bodies above 100 KiB using the common JSON envelope. Proxy-generated upstream failures return a retryable 503. The API marks responses private and non-cacheable, including tracking streams. The [regression tests](../test/bootstrap.test.cjs) check forwarded headers with and without a trusted hop. A shared office NAT still shares one IP quota, so authenticated quotas are separate.
+
+## 025 · How do we update one host within the zero-cost constraint?
+
+**24 December 2026 · Implemented.** A second stack would support a switch with less downtime but consume additional resources. Overwriting a running installation without preserving a fallback makes recovery harder. The [compatible update](../deploy/update.sh) stages a local image, snapshots the database, preserves prior files and tags, uses the pinned host key and leaves certificate issuance alone. It checks the Free Plan, reserve, target host and Standard CPU mode. A transient systemd unit can finish even if the operator disconnects. Simulated failures test rollback at startup, Nginx validation and readiness. The live update tested the happy path. Database migrations remain applied to protect post-backup writes. Use this only for compatible changes. A host outage or a failed rollback still requires an operator.
+
+The local classifier is the default even when a provider key exists. A separate opt-in is required before an external model can be called. Provider quotas bound requests, but cannot establish a price ceiling. The [test suite](../test/lifecycle.integration.cjs) uses an intercepted provider and asserts zero calls with a key alone. The public API's trace confirms local routing. The rehearsal uses disposable local infrastructure. The existing host still consumes AWS promotional credits while running. Never upgrade the Free Plan to extend this demo.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |

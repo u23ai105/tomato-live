@@ -16,7 +16,18 @@ Run these steps only when authorized to consume AWS credits. Use a private works
 2. `bash deploy/launch.sh --launch` provisions a tagged host, an encrypted 20 GiB gp3 root volume and a static IPv4 in the Mumbai default VPC. SSH ingress is restricted to the operator's current IPv4. The launch script refuses an existing tagged host. On partial failure inspect the saved instance, allocation and group files plus tagged resources before retrying. Unassociated IPs can consume credits too.
 3. Match the ED25519 host fingerprint with the AWS EC2 system log before saving the public key in `~/.config/tomato-live/known_hosts`. Wait for cloud-init to finish. The bootstrap installs Docker and verifies the Compose binary checksum. No application credentials are in user data.
 4. Run `bash deploy/publish.sh` to transfer the image over pinned SSH, migrate, create the initial operator account, start the stack and request a [short-lived IP certificate](https://letsencrypt.org/2026/03/11/shorter-certs-certbot) from Let's Encrypt. Issuance accepts the CA subscriber agreement. No domain purchase is needed. Keep port 80 available for HTTP-01. HTTPS runs on 443. Close the temporary SSH rule after verification.
-5. Check the public root, /docs, /docs-json, /api/health and /ops/ in a clean browser. Anonymous /api/admin/ops must return 401. Verify the evaluator hook, signed webhook, status transitions, assignment, live tracking and both support tools. Run a workload only against an isolated instance before handing out the URL. Test riders remain eligible until they are silent for 60 seconds.
+5. Check the public root, /docs, /docs-json, /api/health, /api/health/ready and /ops/ in a clean browser. Anonymous /api/admin/ops must return 401. Verify the evaluator hook, signed webhook, status transitions, assignment, live tracking and both support tools. Run a workload only against an isolated instance before handing out the URL. Test riders remain eligible until they are silent for 60 seconds.
+
+## Updating an existing host
+
+Review schema changes for compatibility with the previous application. Run `npm run test:release` locally before `bash deploy/update.sh --compatible` from the same checkout. This uses the image tagged by that test. It expects exclusive use of the operator workstation and installation during the update. Do not run the launch or certificate issuance steps again.
+
+1. Check the Free Plan, reserve, instance address, security group and Standard CPU setting. Authorize the operator IPv4 on SSH temporarily and require the pinned host key. Upload the candidate image and selected runtime files. Keep credentials, data volumes and certificates in place.
+2. A transient systemd unit runs [activation](runtime/activate.sh) independently of the SSH session. Save a database dump and the old image and configuration. Pause the check timer. Migrate, start the API and workers, validate and reload Nginx, then probe the local HTTPS service. Expect a short interruption during replacement.
+3. Failure during cutover restores the previous application and configuration and attempts to restart the check timer. Additive migrations stay in place. A failed rollback needs operator intervention. Inspect `journalctl -u tomato-update.service`. Avoid this procedure for destructive schema migrations.
+4. The workstation checks trusted public HTTPS, timers and worker count, then copies the pre-update dump to the private archives directory and checks the archive catalog. A failed external check after activation does not undo a successful cutover. The exit handler removes only the newly created SSH rule. Verify ports 80 and 443 are the only ingress afterwards, particularly after a workstation or network failure.
+
+The [rollback tests](../test/update.test.cjs) simulate host commands. The [release test](../test/release.sh) separately runs real containers, stops workers and PostgreSQL and restores a dump to another database.
 
 ## Operations
 
@@ -42,6 +53,8 @@ Systemd checks the local proxy, API, database, worker count, overdue work, certi
 
 ## Measuring a public run
 
-Keep live tests isolated. Set SIMULATOR_URL to the HTTPS origin and inject PAYMENT_WEBHOOK_SECRET privately on the test client. Run `node test/live.mjs` for payment replay, ownership, idempotency, nearest dispatch, streaming and both support tools. Then run `node scripts/run-simulator.mjs --orders 300 --riders 100 --seconds 120 --streams 300`. Use a quiet database. Remaining riders from other runs can receive offers until their presence expires.
+For a read-only preflight, run `node test/public-check.mjs` from the project root. This checks the published evaluation origin without loading credentials or creating orders.
+
+Keep live tests isolated. Set SIMULATOR_URL to the HTTPS origin and inject PAYMENT_WEBHOOK_SECRET privately on the test client. Run `node test/live.mjs` for payment replay, ownership, idempotency, nearest dispatch, streaming and both support tools. On the local-inference evaluation host, use `node test/live.mjs --expiry` for a separate order with a real 30-second offer, stale acceptance, duplicate accepts and unauthorized pickup. Wait for old riders to go offline between tests in the same area. For a full load run use `node scripts/run-simulator.mjs --orders 300 --riders 100 --seconds 120 --streams 300`. Use a quiet database. Remaining riders from other runs can receive offers until their presence expires.
 
 Record the start timestamp on the database before creating load. Feed [report.sql](runtime/report.sql) to `docker compose exec -T db psql -U tomato -d tomato -v since=TIMESTAMP` with that UTC timestamp in ISO format. It returns database timing and end-state counts. The simulator's peak-load check and the rider table constraint cover transient capacity usage. A final count alone cannot show whether capacity was exceeded mid-run.

@@ -36,6 +36,13 @@ for attempt in {1..60}; do
       node test/burst.cjs
       exit 0
     fi
+    if [[ "${1:-}" == rehearse ]]; then
+      DATABASE_URL="$TOMATO_TEST_DATABASE_URL" node dist/db/migrate.js
+      TOMATO_REHEARSAL=true node --test --test-reporter=spec \
+        --test-name-pattern='^(signed bytes|concurrent workers|acceptance waiting|standalone worker|SSE validates|support tools follow|dispatch walkthrough|readiness distinguishes)' \
+        test/lifecycle.integration.cjs
+      exit 0
+    fi
     if [[ "${1:-}" == dispatch ]]; then
       DATABASE_URL="$TOMATO_TEST_DATABASE_URL" node dist/db/migrate.js
       node --test --test-name-pattern='dispatch walkthrough' test/lifecycle.integration.cjs

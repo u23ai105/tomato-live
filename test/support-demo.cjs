@@ -7,6 +7,7 @@ const { DispatchQueue } = require('../dist/dispatch/queue');
 const url = process.env.TOMATO_TEST_DATABASE_URL;
 if (!url || new URL(url).hostname !== '127.0.0.1') throw new Error('Use npm run demo:support');
 const live = process.argv.includes('--groq');
+process.env.ENABLE_GROQ = String(live);
 if (!live) delete process.env.GROQ_API_KEY;
 if (live && !process.env.GROQ_API_KEY) throw new Error('Set GROQ_API_KEY in the ignored .env file first');
 process.env.DATABASE_URL=url;

@@ -15,6 +15,7 @@ delete process.env.GROQ_API_KEY; // Normal test runs never contact an external m
 const pool = new Pool({ connectionString: url });
 const query = (text, ...params) => pool.query(text, params);
 const row = async (...args) => (await query(...args)).rows[0];
+const explain = (...args) => { if (process.env.TOMATO_REHEARSAL === 'true') console.log(...args); };
 const near = { lat: 21.17, lng: 72.83 };
 let buyers, available, app, base, buyer, shop, stranger, otherShop, rider, otherRider, admin;
 
@@ -43,6 +44,7 @@ const pay = (raw, expected = 200, signature = sign(raw)) =>
   post('/payments/webhook', null, raw, expected, { 'X-Signature': signature });
 
 before(async () => {
+  if (process.env.TOMATO_REHEARSAL === 'true') require('@nestjs/common').Logger.overrideLogger(false);
   app = await createApp();
   await app.listen(0, '127.0.0.1');
   base = await app.getUrl() + '/api';
@@ -69,7 +71,7 @@ test('signed bytes, freshness, amount, event schema and payment gate', async () 
   await change(id, shop, 'READY', 409);
   await pay(raw, 401, '');
   await pay(raw, 401, sign(raw) + ',v1=123');
-  await pay(raw.trim() + ' ', 401, sign(raw));
+  const tampered = await pay(raw.trim() + ' ', 401, sign(raw));
   for (const offset of [-400, 400]) await pay(raw, 401, sign(raw, Math.floor(Date.now()/1000) + offset));
   await pay(event(id, 100), 400);
   await pay(raw.replace('249.99', '249.990000000000000001'), 400);
@@ -78,7 +80,8 @@ test('signed bytes, freshness, amount, event schema and payment gate', async () 
   await change(id, shop, 'ACCEPTED', 409);
   await pay(raw);
   assert.equal((await row('SELECT status FROM orders WHERE id=$1', id)).status, 'PLACED');
-  await pay(raw, 409);
+  const replay = await pay(raw, 409);
+  explain('Payment | Modified bytes', tampered.http, '| Replayed ID', replay.http, '| Paid order still PLACED until restaurant accepts');
   await pay(event(id), 409);
   await change(id, buyer, 'ACCEPTED', 403);
   await change(id, otherShop, 'ACCEPTED', 404);
@@ -315,6 +318,8 @@ test('concurrent workers respect two capacities, and racing HTTP accepts consume
   assert.deepEqual(counts.rows, [{ active: 2,reserved: 0 },{ active: 2,reserved: 0 }]);
   assert.equal((await query("SELECT * FROM order_events WHERE order_id=ANY($1::uuid[]) AND kind='RIDER_ASSIGNED'", ids)).rowCount, 4);
   assert.equal((await query('SELECT * FROM route_stops WHERE completed_at IS NULL')).rowCount, 8);
+  explain('Race | 8 ready orders, 12 concurrent polls, 20 accepts | unique assignments',
+    new Set([...a,...b].map(f => f.order_id)).size, '| rider counters', counts.rows);
   await Promise.all(ids.map(cancel));
   assert.equal((await query('SELECT * FROM riders WHERE active+reserved<>0')).rowCount, 0);
   assert.equal((await query('SELECT * FROM dispatch_jobs WHERE finished_at IS NULL')).rowCount, 0);
@@ -334,7 +339,8 @@ test('acceptance waiting on rider lock loses after deadline even with expiry wor
     const pending = accept(rider, offer.offer_id, 409);
     await wait(1150);
     await client.query('COMMIT');
-    await pending;
+    const late = await pending;
+    explain('Lock wait | Request began before expiry, acquired rider lock too late | HTTP',late.http);
   } finally {
     await client.query('ROLLBACK');
     client.release();
@@ -364,13 +370,15 @@ test('standalone worker expires the real 30-second offer and reassigns to next n
   try {
     const first = await waitForOffer(rider, 6000);
     assert.equal(first.order_id, id);
+    explain('Offer | Nearest rider has 30 real seconds. Leave it unanswered…');
     const second = await waitForOffer(otherRider, 37000);
     assert.equal(second.order_id, id);
     const interval = await row(`SELECT current.offered_at >= prior.expires_at AS after_deadline,
       prior.state FROM offers prior,offers current WHERE prior.id=$1 AND current.id=$2`, first.offer_id, second.offer_id);
     assert.deepEqual(interval, { after_deadline: true, state: 'EXPIRED' });
-    await accept(rider, first.offer_id, 409);
-    await accept(otherRider, second.offer_id);
+    const stale = await accept(rider, first.offer_id, 409);
+    const accepted = await accept(otherRider, second.offer_id);
+    explain('Reassignment | First offer',interval.state,stale.http,'| next rider accepted',accepted.http);
     assert.deepEqual(await slots(), { active: 0, reserved: 0 });
     await change(id, otherRider, 'PICKED_UP');
     await change(id, otherRider, 'DELIVERED');
@@ -439,6 +447,8 @@ test('SSE validates ownership, follows real pickup, location and ETA, and ends a
   assert.equal(terminal.location,null);
   assert.equal(terminal.rider_id,null);
   assert.equal(terminal.eta_seconds,0);
+  explain('Customer SSE | ETA seconds at assignment, arrival and delivery',
+    [assigned.eta_seconds,arrived.eta_seconds,terminal.eta_seconds], '| final location',terminal.location);
   assert.equal(await live.next(),null);
 });
 
@@ -604,6 +614,8 @@ test('support tools follow payment, kitchen, dispatch, assignment and delivery',
   assert.equal(waiting.delay.estimate_missed,false);
   const ops = (await operations(admin)).orders.find(o=>o.order_id===id);
   assert.equal(ops.reason,waiting.delay.reason);
+  explain('Support | Simulated 65s wait |',waiting.trace.mode,waiting.trace.tool,'| ops agrees',ops.reason);
+  explain(waiting.answer);
   assert.equal(ops.location,undefined);
   await operations(buyer,403);
   await ping(rider,farther);
@@ -643,17 +655,30 @@ test('stale GPS is a tracking gap and a late payment cannot revive a cancelled o
 
 function provider(t,handler) {
   const original = global.fetch;
+  process.env.ENABLE_GROQ='true';
   process.env.GROQ_API_KEY=randomBytes(32).toString('hex');
   global.fetch = async (url,options) => {
     if (url!=='https://api.groq.com/openai/v1/chat/completions') return original(url,options);
     return handler(JSON.parse(options.body),options);
   };
-  t.after(()=>{ global.fetch=original; delete process.env.GROQ_API_KEY; });
+  t.after(()=>{ global.fetch=original; delete process.env.GROQ_API_KEY; delete process.env.ENABLE_GROQ; });
 }
 const choice = (name,args='{}') => Response.json({choices:[{message:{
   content:'Your food was delivered by a fictional driver.',
   tool_calls:[{type:'function',function:{name,arguments:args}}],
 }}]});
+
+test('a saved provider key alone cannot trigger a model request',async t=>{
+  let calls=0;
+  provider(t,()=>{calls++;return choice('get_order_tracking');});
+  delete process.env.ENABLE_GROQ;
+  const id=await place();
+  const answer=await ask(id,where);
+  assert.equal(answer.trace.reason,'disabled');
+  assert.equal(answer.trace.tool,'get_order_tracking');
+  assert.equal(answer.status,'PLACED');
+  assert.equal(calls,0);
+});
 
 test('wrong owner, missing order, invalid role and private text never reach a provider',async t=>{
   let calls=0;
@@ -954,7 +979,9 @@ test('dispatch walkthrough compares the same shortage with immediate expansion o
         paths.push(plan.stops.map(s=>s.kind+' '+(ids.indexOf(s.order_id)+1)).join(' -> '));
         for(const stop of plan.stops) await change(stop.order_id,who,stop.kind==='PICKUP'?'PICKED_UP':'DELIVERED');
       }
-      console.log(JSON.stringify({surge:enabled,...stats,firstDecision,paths}));
+      if (process.env.TOMATO_REHEARSAL === 'true') {
+        explain('Shortage | surge',enabled,'| p95 to offer',stats.p95_ms,'ms | route',paths[0]);
+      } else console.log(JSON.stringify({surge:enabled,...stats,firstDecision,paths}));
     }
   } finally {
     if(original===undefined) delete process.env.SURGE_ENABLED;
@@ -992,4 +1019,36 @@ test('operations requires admin, exposes consistent history and keeps simulation
   assert.equal(queued.rider_id,null);
   await post(path+'/simulation',admin,{scenario:'unknown'},400);
   await post(path+'/orders/'+id+'/ask',admin,{question:'Where is my order?'},404);
+});
+
+test('readiness distinguishes missing polls, due work, a valid lease and a scheduled retry', async()=>{
+  const { WorkerPulse,DispatchHealth }=require('../dist/dispatch/health');
+  const db=app.get(require('../dist/db/database').Database);
+  // Each new instance bypasses the public 1s single-flight cache for boundary checks.
+  const check=()=>new DispatchHealth(db).ready();
+  await query('DELETE FROM worker_heartbeats');
+  assert.equal(await check(),false);
+  const pulse=new WorkerPulse(db);
+  const second=new WorkerPulse(db);
+  try {
+    await pulse.record();
+    await second.record();
+    await pulse.remove();
+    assert.equal(await check(),true,'one live worker is enough');
+    const id=await ready();
+    await query("UPDATE dispatch_jobs SET due_at=now()-interval '91 seconds' WHERE order_id=$1",id);
+    assert.equal(await check(),false,'unclaimed overdue job');
+    await query("UPDATE dispatch_jobs SET claim_token=gen_random_uuid(),lease_until=now()+interval '5 seconds' WHERE order_id=$1",id);
+    assert.equal(await check(),true,'in progress under a valid lease');
+    await query("UPDATE dispatch_jobs SET lease_until=now()-interval '1 second' WHERE order_id=$1",id);
+    assert.equal(await check(),false,'expired lease');
+    await query("UPDATE dispatch_jobs SET due_at=now()+interval '2 seconds',claim_token=NULL,lease_until=NULL WHERE order_id=$1",id);
+    assert.equal(await check(),true,'waiting for supply is healthy');
+    await query("UPDATE worker_heartbeats SET last_poll=now()-interval '20 seconds'");
+    assert.equal(await check(),false);
+    await cancel(id);
+  } finally {
+    await pulse.remove();
+    await second.remove();
+  }
 });

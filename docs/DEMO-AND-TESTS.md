@@ -2,6 +2,30 @@
 
 The results below distinguish public HTTPS tests from local component and release tests. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
 
+## Hardening verification · 24 December 2026 IST
+
+### Public HTTPS after the compatible update
+
+The existing Mumbai instance passed the plan and CPU mode checks. Activation preserved the installation, reported two recent worker polls and left the renewal, backup and service-check timers active. The pre-update archive catalog was checked on the workstation. Only HTTP and HTTPS remained open in the security group.
+
+- `node test/public-check.mjs` verified the public pages, documented contract, both health endpoints and anonymous rejection on the operator API. The OpenAPI document contained 22 paths. A separate 105,000-byte request returned JSON 413 from Nginx.
+- `node test/live.mjs` exercised role isolation, a duplicate order request, the payment gate, bad signature and replay, nearest rider, movement, ETA, both support tools and delivery. The stream received eight updates. Both tools reported local routing with external calls disabled.
+- `node test/live.mjs --expiry` used another pickup area. The first rider ignored the offer while both riders kept pinging. The client observed the replacement after 31.31 seconds, including GPS requests and polling. That interval is an observation, not the server deadline. The late accept returned 409, five parallel acceptance requests returned the same receipt and the losing rider's pickup returned 404. The second rider delivered. The stream received 11 updates. The local database tests separately inspect the exact expiry and assignment counts.
+
+### Local release and interview checks
+
+| Command | Observed |
+| --- | --- |
+| `npm test` | 19 passed, including four activation cases with simulated host commands |
+| `npm run test:db` | 51 passed across schema, orders and lifecycle, including zero external calls with a key alone |
+| `npm run rehearse` | Eight selected lifecycle tests passed in 41.08 s of test time. Already counted above |
+| `npm run test:proxy` and `npm run test:ui` | TLS SSE and JSON 429 passed. Chrome completed 20 city, two batch and eight surge deliveries |
+| `npm run test:release -- --load` | Real local Compose stack, 100 riders, 300 orders submitted over 120 s, 300 deliveries and 300 terminal streams in 131.29 s. Peak two, 150 batches, p95 READY to offer 211 ms |
+
+The release drill stopped both workers. Readiness fell to 503 while liveness stayed at 200. Eight orders queued, zero offers appeared during downtime and all eight delivered after restart. The drill restored a dump into a separate database, stopped and restarted PostgreSQL and verified recovery without API or worker restarts. The load run followed a full GPS expiry window. Across both stages there were 308 deliveries, one offer per order, no residual occupied slots and no unfinished jobs. An earlier local run printed a shell parse diagnostic after a mid-run edit. The measurements here come from a clean rerun of the complete script.
+
+The full 300-order **public** benchmark below predates the readiness change. The new release was checked publicly with the two synthetic orders above, and its full workload was run locally to conserve hosting resources.
+
 ## Public deployment retest · 24 December 2026 IST
 
 The second public test started at 18:29:39 UTC on December 23 and ended after midnight in India. Orders arrived over 120 seconds. The last deliveries took about 12 more seconds. The client used HTTPS from outside AWS, one SSE subscription per order, 100 riders with capacity two and independent polling schedules. The deployed application was unchanged from the failed run. The host had been idle for several minutes and could accrue CPU credits. These results do not isolate the effect of changing the simulator.
@@ -176,7 +200,9 @@ With 100 riders at capacity two and no completions, at most 200 orders can be as
 - **Release exactly once.** Repeat a terminal transition and verify the rider regains only the capacity actually used. Check waiting orders progress after a slot is released.
 - **Avoid a vacuous pass.** Assert successful assignments and completions as well as zero violations. Check committed history for transient violations that a final snapshot could hide. Use independent clients and real backing services.
 
-## Proposed 20-minute walkthrough
+## 20-minute walkthrough
+
+Follow the [rehearsal guide](WALKTHROUGH.md) with `npm run rehearse`. The separate `npm run test:release` command demonstrates the worker and database outages in an isolated Compose project.
 
 | Time | Show | Explain |
 | --- | --- | --- |

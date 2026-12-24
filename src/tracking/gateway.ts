@@ -117,7 +117,7 @@ export class Gateway implements OnModuleInit, OnModuleDestroy {
         this.feeds.delete(id);
       }
     });
-    res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'private, no-cache, no-transform',
+    res.set({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'private, no-store, no-transform',
       'X-Accel-Buffering': 'no' });
     res.flushHeaders();
     this.send(res, 'retry: 1500\n\n');

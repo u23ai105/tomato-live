@@ -147,3 +147,9 @@ export const menu = pgTable('menu_items', {
   unique().on(t.restaurantId, t.name),
   check('positive_price', sql`${t.pricePaise} > 0`),
 ]);
+
+// One row per running process. A successful queue poll advances this timestamp.
+export const workerHeartbeats = pgTable('worker_heartbeats', {
+  workerId: uuid().primaryKey(),
+  lastPoll: now(),
+});

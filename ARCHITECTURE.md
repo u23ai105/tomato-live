@@ -10,6 +10,8 @@ flowchart LR
     API -->|transaction| DB[(PostgreSQL + PostGIS)]
     DB -->|due jobs| Worker[Dispatch worker]
     Worker -->|reserve and offer| DB
+    Worker -->|successful poll heartbeat| DB
+    API -->|readiness probe| DB
     DB -->|change hints| API
     API -->|SSE snapshots| Clients
     API -->|owned order only| Support[Support router]
@@ -40,6 +42,7 @@ One database keeps order changes and queue writes atomic. Heavy GPS writes can c
 | order_events | Trigger rejects row updates and deletes. Restrict database privileges separately. |
 | offers, route_stops | An ACCEPTED offer represents the active assignment. One partial unique index covers both pending and accepted states. Open sequence positions are unique per rider. |
 | dispatch_jobs | One unfinished dispatch job per order and at most one expiry job per offer. Lease deadline and token are paired. |
+| worker_heartbeats | Process UUID and database time of its latest recorded successful queue poll. A crashed process ages out of eligibility. |
 | quota_windows | Shared usage counters keyed by scope and time window. |
 
 Database checks alone cannot ensure every offer reserves a slot. A transaction must update counts and offers together. A 30-second window uses a single start timestamp for both bounds. Pass the timestamp explicitly for both columns. Check the database wall clock after lock acquisition. The SQL tests exercise these patterns directly, before integration into the API.
@@ -109,8 +112,14 @@ Dispatch p95 measures time from READY to the first offer for orders made READY i
 
 The demo driver uses HTTP for provisioning, checkout, payment, transitions, GPS and offer acceptance. Only the normal workers assign offers. It reads actual stop sequences and accelerates straight-line movement for the walkthrough. After a successful run it removes just those synthetic positions, so the next run cannot assign work to a stopped driver. A crash can leave unfinished orders. Restart the disposable environment in that case. This process-local driver assumes one API instance and a dedicated database. Keep it disabled for load tests and public evaluation. The base map uses [OpenStreetMap tiles](https://operations.osmfoundation.org/policies/tiles/) in the browser with visible attribution. Tile outages leave a position-only map.
 
+## Detecting dispatch failure
+
+The API liveness path answers independently of PostgreSQL. The [readiness probe](src/dispatch/health.ts) reads two facts in one query. A successful queue poll must have been recorded within 20 seconds. No unfinished job can be more than 90 seconds past due without a valid lease. Results are shared across simultaneous probes and cached for one second. SQL errors fail closed. A healthy empty poll counts. A timer running independently of the queue could keep reporting a stalled worker as healthy.
+
+Each process updates its own row at most every five seconds and removes it on graceful shutdown. Startup prunes entries older than a day. The [host check](deploy/runtime/check.sh) restores missing processes and restarts workers if the database responds but no poll is fresh within a minute. It reports overdue jobs separately. A bad job repeatedly rescheduled with a new due time, or just one stalled process, can escape the readiness test. Inspect last_error, oldest READY wait, attempts and the number of fresh processes before diagnosing a shortage.
+
 ## Deployment boundary
 
-Only Nginx publishes HTTP and HTTPS ports. The private Compose network carries API traffic and database connections. Migrations run under a dedicated owner connection. Normal requests and both workers use a restricted database role. The API holds signing and provider credentials. A failed idle PostgreSQL connection is evicted and logged without taking down the process. A failed in-flight operation can still return an error, so clients must retain idempotency keys and retry safely.
+Only Nginx publishes HTTP and HTTPS ports. The private Compose network carries API traffic and database connections. Migrations run under a dedicated owner connection. Normal requests and both workers use a restricted database role. The API holds signing credentials. External inference requires explicit opt-in and a key. The public service uses the local classifier. A failed idle PostgreSQL connection is evicted and logged without taking down the process. A failed in-flight operation can still return an error, so clients must retain idempotency keys and retry safely.
 
 The release image is built off-host for x86 Linux. Standard CPU credits cap sustained throughput. Short tests on an idle instance may benefit from accrued credits. The API, workers and database share one disk and one failure domain. The [recovery guide](deploy/README.md) covers bootstrapping, renewal, database dumps, service checks and host replacement.

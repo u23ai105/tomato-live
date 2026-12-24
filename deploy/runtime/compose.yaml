@@ -52,6 +52,7 @@ services:
       PAYMENT_WEBHOOK_SECRET: ${PAYMENT_WEBHOOK_SECRET:?required}
       ENABLE_EVAL: "true"
       ENABLE_OPS_SIMULATION: "false"
+      ENABLE_GROQ: ${ENABLE_GROQ:-false}
       GROQ_API_KEY: ${GROQ_API_KEY:-}
       TRUSTED_PROXY: "1"
     healthcheck:

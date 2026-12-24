@@ -33,7 +33,31 @@ for i in {1..25}; do
   sleep 1
 done
 sql() { docker compose exec -T db psql -U tomato -d tomato -Atqc "$1"; }
+probe() {
+  curl -sS --max-time 6 --cacert "$NODE_EXTRA_CA_CERTS" -o probe.json -w '%{http_code}' "$SIMULATOR_URL/api/$1"
+}
+expect_ready() {
+  for i in {1..20}; do
+    if [[ $(probe health/ready) == "$1" ]]; then return 0; fi
+    sleep 1
+  done
+  echo "Readiness did not reach $1" >&2
+  return 1
+}
+expect_ready 200
+for i in {1..10}; do
+  [[ $(sql 'select count(*) from worker_heartbeats') == 2 ]] && break
+  sleep 1
+done
+[[ $(sql 'select count(*) from worker_heartbeats') == 2 ]]
+head -c 105000 /dev/zero >oversize
+[[ $(curl --cacert "$NODE_EXTRA_CA_CERTS" -sS --data-binary @oversize -o too-large.json -w '%{http_code}' "$SIMULATOR_URL/api/orders") == 413 ]]
+grep -q 'PAYLOAD_TOO_LARGE' too-large.json
 docker compose stop worker
+expect_ready 503
+grep -q NOT_READY probe.json
+[[ $(probe health) == 200 ]]
+echo 'Worker outage detected while liveness stayed green'
 node --env-file=.env "$repo/scripts/run-simulator.mjs" --riders 4 --orders 8 >driver.log 2>&1 &
 driver=$!
 for i in {1..40}; do
@@ -46,6 +70,7 @@ fi
 [[ $(sql "select count(*) from offers") == 0 ]]
 echo "8 orders queued without workers"
 docker compose start worker
+expect_ready 200
 if ! wait "$driver"; then cat driver.log; exit 1; fi
 driver=''
 cat driver.log
@@ -53,8 +78,12 @@ bash backup.sh
 docker compose exec -T db createdb -U tomato restore_test
 docker compose exec -T db pg_restore --exit-on-error --no-owner --no-privileges -U tomato -d restore_test <backups/*.dump
 [[ $(docker compose exec -T db psql -U tomato -d restore_test -Atqc "SELECT count(*) FROM orders WHERE status='DELIVERED'") == 8 ]]
-docker compose restart db
+# Simulate loss of the DB without touching a developer database.
+docker compose stop db
+expect_ready 503
+[[ $(probe health) == 200 ]]
 docker compose up -d --wait db
+expect_ready 200
 [[ $(sql "select count(*) from orders where status='DELIVERED'") == 8 ]]
 for container in $(docker compose ps --all -q api worker); do
   [[ $(docker inspect -f '{{.RestartCount}}:{{.State.Running}}' "$container") == '0:true' ]] || {

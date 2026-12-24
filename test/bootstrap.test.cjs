@@ -42,3 +42,31 @@ test('a queue failure is reported and backoff can be interrupted', async () => {
   });
   assert.equal(reported, failure);
 });
+
+test('readiness fails closed without a DB and never returns internals', async t=>{
+  const prior=process.env.DATABASE_URL;
+  delete process.env.DATABASE_URL;
+  t.after(()=>{if(prior!==undefined) process.env.DATABASE_URL=prior;});
+  const app=await createApp();
+  t.after(()=>app.close());
+  await app.listen(0,'127.0.0.1');
+  const res=await fetch(await app.getUrl()+'/api/health/ready');
+  assert.equal(res.status,503);
+  assert.deepEqual(await res.json(),{error:{code:'NOT_READY',message:'Dispatch unavailable'}});
+  assert.match(res.headers.get('cache-control'),/no-store/);
+  assert.equal(res.headers.get('x-powered-by'),null);
+});
+
+test('default ignores forwarded headers and one trusted hop reads only the nearest address', async t=>{
+  const prior=process.env.TRUSTED_PROXY;
+  t.after(()=>{if(prior===undefined) delete process.env.TRUSTED_PROXY; else process.env.TRUSTED_PROXY=prior;});
+  for(const [config,expected] of [['','127.0.0.1'],['1','192.0.2.30']]){
+    process.env.TRUSTED_PROXY=config;
+    const app=await createApp();
+    t.after(()=>app.close());
+    app.use('/test-ip',(req,res)=>res.json({ip:req.ip}));
+    await app.listen(0,'127.0.0.1');
+    const res=await fetch(await app.getUrl()+'/test-ip',{headers:{'X-Forwarded-For':'192.0.2.10, 192.0.2.30'}});
+    assert.equal((await res.json()).ip,expected);
+  }
+});

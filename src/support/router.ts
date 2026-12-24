@@ -49,6 +49,8 @@ export class SupportRouter {
     if (!local) return fallback('clarification');
     const prompt = safeQuestion(question);
     if (!prompt) return fallback('privacy');
+    // A saved credential alone is never consent to make a metered request.
+    if (process.env.ENABLE_GROQ !== 'true') return fallback('disabled');
     const key = process.env.GROQ_API_KEY;
     if (!key) return fallback('not_configured');
     if (Date.now()<this.retryAt) return fallback('cooldown');

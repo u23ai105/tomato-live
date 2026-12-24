@@ -17,5 +17,5 @@ if(existsSync(join(root,'admin.env'))||existsSync(join(root,'runtime.env'))) {
   throw new Error('Deployment credentials already exist. Preserve them for the existing database.');
 }
 save('runtime.env',{DB_PASSWORD:secret(),RUNTIME_PASSWORD:secret(),JWT_SECRET:secret(),
-  PAYMENT_WEBHOOK_SECRET:payment,GROQ_API_KEY:groq});
+  PAYMENT_WEBHOOK_SECRET:payment,ENABLE_GROQ:String(!!groq),GROQ_API_KEY:groq});
 save('admin.env',{ADMIN_LOGIN:'operator',ADMIN_PASSWORD:secret()});

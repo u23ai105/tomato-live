@@ -4,11 +4,15 @@ Tomato Live is a food delivery backend for the India AI Open. The design separat
 
 ## Public evaluation API
 
-[Swagger UI](https://15.252.207.79/docs) · [OpenAPI JSON](https://15.252.207.79/docs-json) · [Health](https://15.252.207.79/api/health) · [Operator sign-in](https://15.252.207.79/ops/)
+[Swagger UI](https://15.252.207.79/docs) · [OpenAPI JSON](https://15.252.207.79/docs-json) · [Liveness](https://15.252.207.79/api/health) · [Dispatch readiness](https://15.252.207.79/api/health/ready) · [Operator sign-in](https://15.252.207.79/ops/)
 
 The evaluation origin is `https://15.252.207.79`. Use [test actors](#test-logins-and-checkout) for customer, restaurant and rider tokens. Only synthetic orders and the organizer's mock payment provider belong here. The operator login is private. To try the interactive simulation controls, run the isolated dashboard below. See the [deployment guide](deploy/README.md) and [measurements](docs/DEMO-AND-TESTS.md).
 
 The [public workload retest](docs/DEMO-AND-TESTS.md) delivered all 300 orders submitted over two minutes with 100 riders. The database recorded zero double assignments, a 208 ms p95 to first offer and a 1.343 s p95 to acceptance. The 300 tracking streams completed in 132.07 seconds including final deliveries. The first run under CPU throttling exposed a simulator delay. Both runs and their limitations are recorded.
+
+## Rehearse the interview
+
+Run `npm ci` once and `npm run rehearse` with Node 22.12+ and Docker. The [20-minute walkthrough](docs/WALKTHROUGH.md) maps eight local scenarios to their code, including a real 30-second expiry, a late lock acquisition, acceptance races, stale workers and surge routing. No deployment or model key is needed.
 
 ## Interactive dispatch demo
 
@@ -54,7 +58,7 @@ npm start
 
 The test command builds the TypeScript source first. Run `npm run build` after editing it. The HTTP port defaults to 3000. The health endpoint runs without a database.
 
-Open [Swagger UI](http://localhost:3000/docs), download the [OpenAPI document](http://localhost:3000/docs-json) or call [GET /api/health](http://localhost:3000/api/health). Liveness only confirms the HTTP process responds.
+Open [Swagger UI](http://localhost:3000/docs), download the [OpenAPI document](http://localhost:3000/docs-json) or call [GET /api/health](http://localhost:3000/api/health). Liveness only confirms the HTTP process responds. GET /api/health/ready additionally needs the database, at least one recent successful worker poll and no overdue unleased job beyond the 90-second threshold. It returns 503 with code NOT_READY when unavailable. A standalone API with no worker is expected to fail readiness.
 
 ## Database
 
@@ -150,7 +154,7 @@ ETA is an approximate duration from the current position through the customer’
 
 ## Rate limits and proxy
 
-Each API process limits traffic per IP to 500 requests/s with an initial burst of 1,000. [Nginx configuration](deploy/nginx.conf) supplies the matching edge policy and disables proxy buffering. It listens on HTTP port 8080. Configure TLS for deployment. Keep the API port private and set TRUSTED_PROXY only to the immediate trusted proxy address or network. Forwarded headers are ignored by default.
+Each API process limits traffic per IP to 500 requests/s with an initial burst of 1,000. [Nginx configuration](deploy/nginx.conf) supplies the matching edge policy and disables proxy buffering. It listens on HTTP port 8080. Configure TLS for deployment. Keep the API port private. The [deployed TLS proxy](deploy/runtime/https.conf) replaces any supplied forwarding chain with the actual client address. TRUSTED_PROXY=1 enables exactly one hop for this topology. Leave it unset for direct access, or use a trusted subnet for a different network. Forwarded headers are ignored by default.
 
 Authenticated requests also use token buckets keyed by JWT identity and operation. GPS allows one update/s with five saved tokens. Offer polling allows five/s with ten saved tokens. Acceptance has an independent ten/s allowance. A customer may open five simultaneous streams. Public login and actor provisioning use IP buckets. Signed webhooks are checked before their specific quota. See [all limits](src/limits.ts). A 429 response includes the normal error object and Retry-After in seconds. Process-local counters reset on restart. The evaluation provisioning counters are also stored in PostgreSQL.
 
@@ -166,7 +170,7 @@ Use a customer bearer token for `POST /api/support/ask` and send
 
 Ask “Where is my order?” to run `get_order_tracking`. The response includes answer, status, location when fresh, eta_seconds, evidence timestamps and a trace with tool name, routing mode and latency. The delay tool `explain_order_delay` adds a structured delay report. An unclear request returns needs_clarification. Wrong-owner requests return 404 before any provider call. Order data failures return 503. Support allows five requests in a burst and replenishes one every five seconds per customer.
 
-The offline classifier uses weighted nearest-neighbour matching. To enable [Groq tool calls](https://console.groq.com/docs/tool-use/local-tool-calling), set GROQ_API_KEY privately and restart. Run `npm run demo:support -- --groq` to require live model routing on all three questions. Each clean demo database has its own quota counters. Provider limits apply across databases. Regular tests use simulated model responses or the local classifier. Only short questions built from known support words can leave the API. The model never receives the order, tokens or tool results. NestJS renders facts from the database.
+The offline classifier uses weighted nearest-neighbour matching. To enable [Groq tool calls](https://console.groq.com/docs/tool-use/local-tool-calling), explicitly set ENABLE_GROQ=true as well as GROQ_API_KEY privately and restart. A saved key alone cannot trigger a call. Leave external inference disabled for zero provider usage. Run `npm run demo:support -- --groq` to require live model routing on all three questions. Each clean demo database has its own quota counters. Provider limits apply across databases. Regular tests use simulated model responses or the local classifier. Only short questions built from known support words can leave the API. The model never receives the order, tokens or tool results. NestJS renders facts from the database.
 
 An admin bearer token can query `GET /api/admin/delays`. The report covers active orders in pages of 100. Use the returned next_cursor as the next cursor query parameter. Each record includes stage, elapsed seconds, review threshold, expired offer count, and flags for stale tracking and a missed recorded estimate.
 
@@ -182,13 +186,14 @@ These are demo thresholds. Exceeding one flags the observed stage for investigat
 
 ## Implementation status
 
-- Working locally — HTTP bootstrap, validation configuration, common error filter, liveness and OpenAPI.
+- Public evaluation — HTTP bootstrap, validation, common error format, liveness, worker and database readiness, and OpenAPI.
+- Release checks — worker outage and recovery, database restart, dump restore, TLS streaming and JSON errors. The [compatible update](deploy/README.md#updating-an-existing-host) has fault-injection tests for automatic rollback.
 - Tested locally — standalone dispatch worker, GPS ingestion, nearest-rider selection, acceptance, timeout, reassignment and delivery.
 - Tested against PostgreSQL/PostGIS — schema, monetary representation, spatial search, concurrent claims, rollback and expiry checks.
 - Tested over HTTP — JWT login, evaluation actors, restaurant menus, order creation, idempotency, scoped reads, signed payments and status transitions.
 - Tested locally — SSE tracking, route-aware ETA, proxy and API limits, 200-order simulator.
 - Tested locally — customer support tools, local intent model, admin delay report and simulated Groq failure cases.
-- Verified with live Groq — [three tool calls](docs/DEMO-AND-TESTS.md) on one synthetic order using the local API.
+- Earlier opt-in development test with live Groq, now disabled — [three tool calls](docs/DEMO-AND-TESTS.md) on one synthetic order using the local API.
 - Tested locally — two-order route planning across restaurants, detour and deadline checks, surge-aware radius expansion and route following in the simulator.
 - Tested in Chrome — the [operations dashboard](#interactive-dispatch-demo), simulation controls, queue, support traces, mobile layout and login.
 
@@ -221,3 +226,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 23 December 2026 — Codex packaged the Linux release, fixed idle database connection recovery, deployed the Mumbai evaluation instance, and tested HTTPS, SSE, role separation, backups and live support routing. The [test log](docs/DEMO-AND-TESTS.md) includes the failed first public load attempt.
 
 24 December 2026 — Codex separated simulator rider schedules, added a slow-rider regression, recorded the complete public retest and rebooted the host to verify recovery. The public deployment now runs support tools locally to avoid external inference charges.
+
+24 December 2026 — Codex added dispatch readiness, fixed proxy trust, hardened error and cache behavior, made external inference opt-in, and tested a compatible single-host update. It wrote the local rehearsal and walkthrough, ran public smoke and timeout checks, and recorded the results. The operator must review the implementation and any personal attestation before submission.
