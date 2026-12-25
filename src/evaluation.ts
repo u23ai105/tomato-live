@@ -14,11 +14,11 @@ import { Database, evaluationEnabled } from './db/database';
 import { actors, menu, restaurants, riders } from './db/schema';
 
 class CreateActors {
-  @ApiProperty({ example: 2 }) @IsInt() @Min(0) @Max(500) riders!: number;
-  @ApiProperty({ example: 1 }) @IsInt() @Min(0) @Max(500) restaurants!: number;
-  @ApiProperty({ example: 1 }) @IsInt() @Min(0) @Max(500) customers!: number;
+  @ApiProperty({ type:'integer', minimum:0, maximum:500, example:2 }) @IsInt() @Min(0) @Max(500) riders!: number;
+  @ApiProperty({ type:'integer', minimum:0, maximum:500, example:1 }) @IsInt() @Min(0) @Max(500) restaurants!: number;
+  @ApiProperty({ type:'integer', minimum:0, maximum:500, example:1 }) @IsInt() @Min(0) @Max(500) customers!: number;
   @ApiProperty() @IsObject() @Type(() => Coordinates) @ValidateNested() near!: Coordinates;
-  @ApiProperty({ example: 2 }) @IsInt() @Min(1) @Max(100) rider_capacity!: number;
+  @ApiProperty({ type:'integer', minimum:1, maximum:100, example:2 }) @IsInt() @Min(1) @Max(100) rider_capacity!: number;
 }
 
 @Controller('eval')

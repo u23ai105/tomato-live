@@ -21,7 +21,14 @@ const required = {
   get: ['/orders/{id}','/orders/{id}/track','/riders/{id}/offers','/health','/health/ready'],
 };
 for (const [method,routes] of Object.entries(required)) {
-  for (const route of routes) assert.ok(paths['/api'+route]?.[method],method+' '+route+' missing');
+  for (const route of routes) {
+    const op=paths['/api'+route]?.[method];
+    assert.ok(op,method+' '+route+' missing');
+    const content=(op.responses[200]??op.responses[201])?.content;
+    const type=route.endsWith('/track')?'text/event-stream':'application/json';
+    assert.ok(content?.[type]?.schema,route+' response schema missing');
+    assert.ok(op.responses[429]?.headers?.['Retry-After'],route+' retry information missing');
+  }
 }
 assert.equal((await (await check('/api/health')).json()).status,'ok');
 assert.equal((await (await check('/api/health/ready')).json()).status,'ready');

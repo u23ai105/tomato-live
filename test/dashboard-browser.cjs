@@ -53,6 +53,13 @@ module.exports = async function exercise(url, password) {
     await click('#rows [data-rider]');
     await click('#panel [data-order]');
     await page.getByText('Remaining route').waitFor();
+    // Optional documentation captures from synthetic fixtures before the login test.
+    if (process.env.DEMO_SCREENSHOTS) {
+      const viewport=page.viewportSize();
+      await page.setViewportSize({width:1366,height:1280});
+      await page.screenshot({ path: process.env.DEMO_SCREENSHOTS + '/order-demo.png' });
+      await page.setViewportSize(viewport);
+    }
     await click('[data-ask]');
     await click('[data-question]');
     await page.getByText('get_order_tracking').waitFor();
@@ -67,6 +74,11 @@ module.exports = async function exercise(url, password) {
     await click('#rows tr');
     await page.getByText('Order timeline · IST').waitFor();
     await click('#close');
+    if (process.env.DEMO_SCREENSHOTS) {
+      await page.fill('#find', '');
+      await page.locator('#find').blur();
+      await page.screenshot({ path: process.env.DEMO_SCREENSHOTS + '/orders.png', fullPage:true });
+    }
     await click('[data-tab="0"]');
     await page.setViewportSize({ width: 390, height: 855 });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

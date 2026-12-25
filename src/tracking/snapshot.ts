@@ -21,7 +21,8 @@ export async function snapshot(database: { db: Pick<Database['db'], 'execute'> }
   const result = await database.db.execute<Row>(sql`
     SELECT o.status,f.rider_id,ST_Y(l.position::geometry) lat,ST_X(l.position::geometry) lng,
       l.seen_at,l.speed_mps,statement_timestamp() observed_at,
-      ceil(extract(epoch FROM l.seen_at + interval '60 seconds' - statement_timestamp())*1000)::int freshness_ms,
+      -- Clamp before casting. Negative milliseconds overflow int after ~25 days.
+      greatest(0,ceil(extract(epoch FROM l.seen_at + interval '60 seconds' - statement_timestamp())*1000))::int freshness_ms,
       coalesce(l.stationary_since <= statement_timestamp()-interval '90 seconds',false) stationary,
       route.metres,route.service
     FROM orders o
@@ -51,9 +52,9 @@ export async function snapshot(database: { db: Pick<Database['db'], 'execute'> }
   return {
     terminal, refreshMs: fresh ? row.freshness_ms : null,
     data: {
-      order_id: id, status: row.status, timestamp: row.observed_at,
+      order_id: id, status: row.status, timestamp: new Date(row.observed_at).toISOString(),
       rider_id: assigned ? row.rider_id : null,
-      location: fresh ? { lat: row.lat, lng: row.lng, seen_at: row.seen_at } : null,
+      location: fresh ? { lat: row.lat, lng: row.lng, seen_at: new Date(row.seen_at!).toISOString() } : null,
       stale: assigned && !fresh, stationary: fresh && row.stationary,
       eta_seconds: row.status === 'DELIVERED' ? 0 : eta,
     },

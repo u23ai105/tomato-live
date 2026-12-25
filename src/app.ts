@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { describeApi } from './openapi';
 import { static as serveStatic } from 'express';
 import { join } from 'node:path';
 import { Simulation } from './ops/simulation';
@@ -107,7 +108,8 @@ export async function createApp() {
     whitelist: true, forbidNonWhitelisted: true, transform: true,
   }));
   const spec = new DocumentBuilder().setTitle('Tomato Live')
+    .setDescription('Use POST /api/eval/actors to create test actors. Authorize with one actor token at a time. Use separate customers, restaurant and rider roles. An order needs a signed payment before restaurant acceptance. See the [API walkthrough](https://github.com/u23ai105/tomato-live#payment-and-order-walkthrough).')
     .setVersion('0.1.0').addBearerAuth().build();
-  SwaggerModule.setup('docs', app, SwaggerModule.createDocument(app, spec));
+  SwaggerModule.setup('docs', app, describeApi(SwaggerModule.createDocument(app, spec)));
   return app;
 }

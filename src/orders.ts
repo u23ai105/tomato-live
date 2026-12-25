@@ -3,7 +3,7 @@ import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get,
   Headers, NotFoundException, Param, ParseUUIDPipe, Post,
 } from '@nestjs/common';
-import { ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiHeader, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiSchema, ApiBody, ApiBearerAuth, ApiCreatedResponse, ApiOkResponse, ApiHeader, ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, ArrayMinSize, IsArray, IsInt, IsNumber, IsObject, IsUUID,
@@ -14,14 +14,14 @@ import { and, eq, inArray, sql } from 'drizzle-orm';
 import { Actor, Principal, Roles } from './auth';
 import { Coordinates, geography } from './coordinates';
 import { Database, evaluationEnabled } from './db/database';
-import { actors, creationKeys, events, menu, offers, orders, restaurants } from './db/schema';
+import { actors, creationKeys, events, menu, offers, orders, restaurants, status as orderStatus } from './db/schema';
 import { toPaise, toRupees } from './money';
 
 export class OrderResponse {
   @ApiProperty({ format: 'uuid' }) id!: string;
   @ApiProperty({ format: 'uuid' }) restaurant_id!: string;
   @ApiProperty({ example: 249.99, description: 'INR' }) total!: number;
-  @ApiProperty({ example: 'PLACED' }) status!: string;
+  @ApiProperty({ enum: orderStatus.enumValues, example: 'PLACED' }) status!: string;
 }
 
 class Line {
@@ -29,6 +29,7 @@ class Line {
   @ApiProperty({ example: 1 }) @IsInt() @Min(1) @Max(100) quantity!: number;
 }
 
+@ApiSchema({description:'Use either menu items or a test total. Replace sample UUIDs with values returned by the API.'})
 class CreateOrder {
   @ApiProperty() @IsUUID() restaurant_id!: string;
   @ApiProperty() @IsObject() @Type(() => Coordinates) @ValidateNested() dropoff!: Coordinates;
@@ -88,7 +89,12 @@ export class OrdersController {
   }
 
   @Post('orders') @Roles('customer')
-  @ApiHeader({ name: 'Idempotency-Key', required: true })
+  @ApiBody({type:CreateOrder, examples:{
+    evaluation:{summary:'Test actors only',value:{restaurant_id:'47c7a7fe-70d0-4f4d-8b75-e8de32762795',dropoff:{lat:21.18,lng:72.84},total:249.99}},
+    menu:{summary:'Menu checkout',value:{restaurant_id:'47c7a7fe-70d0-4f4d-8b75-e8de32762795',dropoff:{lat:21.18,lng:72.84},
+      items:[{menu_item_id:'590c476e-c52a-47d2-a6ce-7474a6cbf36a',quantity:1}]}},
+  }})
+  @ApiHeader({ name:'Idempotency-Key', required:true, description:'Use a new key per customer order. Repeat the same body and key to return the original response.' })
   @ApiCreatedResponse({ type: OrderResponse })
   @Limit('create')
   async create(@Actor() actor: Principal, @Headers('idempotency-key') key: string, @Body() body: CreateOrder) {

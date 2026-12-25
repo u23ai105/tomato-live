@@ -20,6 +20,13 @@ test('both required intents, paraphrases and requests outside support scope', ()
   }
 });
 
+test('distinguishes short delay and proximity questions from unsupported actions',()=>{
+  for (const q of ['Is the rider nearby?', 'Is my courier close?']) assert.equal(classify(q),tracking,q);
+  for (const q of ['Is there a delay?', 'Can you explain the holdup?']) assert.equal(classify(q),delay,q);
+  for (const q of ['Mark this order delivered','Set status to ready','Cancel my delivery','How is it going?'])
+    assert.equal(classify(q),null,q);
+});
+
 test('routing only allows sanitized questions and one empty-argument tool call', () => {
   assert.equal(safeQuestion('Where is my order?'),'where is my order');
   for (const text of ['Where is my order at 21.3,72.8?', 'where is my order Alice', 'where is my order name@example.com',

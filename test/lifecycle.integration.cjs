@@ -436,6 +436,8 @@ test('SSE validates ownership, follows real pickup, location and ETA, and ends a
   await accept(rider,(await list(rider))[0].offer_id);
   const assigned = await live.next(d => !!d.location);
   assert.equal(assigned.rider_id,rider.id);
+  assert.match(assigned.timestamp,/T.*Z$/);
+  assert.match(assigned.location.seen_at,/T.*Z$/);
   assert.ok(assigned.eta_seconds>120);
   await ping(rider);
   const arrived = await live.next(d => d.location?.lat===near.lat);
@@ -651,6 +653,20 @@ test('stale GPS is a tracking gap and a late payment cannot revive a cancelled o
   assert.equal(cancelled.status,'CANCELLED');
   assert.equal(cancelled.delay.reason,'CLOSED');
   assert.doesNotMatch(cancelled.answer,/refunded/i);
+});
+
+test('a month-old GPS row returns an unknown ETA on tracking and support', async()=>{
+  const id=await claim();
+  await query("UPDATE rider_locations SET seen_at=now()-interval '31 days' WHERE rider_id=$1",rider.id);
+  const answer=await ask(id,why);
+  assert.equal(answer.delay.reason,'TRACKING_GAP');
+  const live=await snapshots(id);
+  const state=await live.next();
+  assert.ok(state.stale);
+  assert.equal(state.location,null);
+  assert.equal(state.eta_seconds,null);
+  await live.close();
+  await cancel(id);
 });
 
 function provider(t,handler) {

@@ -141,7 +141,7 @@ export class SupportTools {
       ORDER BY o.id LIMIT 101`)).rows;
     return {
       orders: rows.slice(0,100).map(e => ({
-        order_id:e.order_id, status:e.status, observed_at:e.observed_at, ...classifyDelay(e),
+        order_id:e.order_id, status:e.status, observed_at:new Date(e.observed_at).toISOString(), ...classifyDelay(e),
       })),
       next_cursor:rows.length>100 ? rows[99].order_id : null,
     };

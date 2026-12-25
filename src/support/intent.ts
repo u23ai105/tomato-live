@@ -14,6 +14,7 @@ const examples = {
     'where is the driver', 'what time will it arrive', 'has the restaurant accepted',
     'how much longer', 'where is my delivery partner', 'find my courier',
     'where is my delivery', 'has my order arrived', 'is the food on the way',
+    'is the courier nearby', 'how close is my rider', 'is the driver near me',
   ],
   [delay]: [
     'why is it late', 'why is my order delayed', 'why is delivery taking so long',
@@ -21,19 +22,23 @@ const examples = {
     'what is holding up my order', 'what went wrong', 'is it running late',
     'why is my rider stuck', 'is the kitchen slow', 'why is there no rider yet',
     'why has nobody picked up my order', 'any reason for the delay', 'is it traffic',
+    'is there any delay', 'what caused the holdup', 'is my order on time',
     'is my delivery overdue', 'why is my order not here yet', 'why the wait', 'delivery is behind schedule',
   ],
   other: [
     'cancel my order', 'change the address', 'where is my refund', 'refund my money',
     'contact the driver', 'what is on the menu', 'help me', 'place a new order',
     'order', 'payment', 'is my order', 'my food', 'delivery', 'rider',
+    'how is everything going', 'hello', 'can you change my delivery',
   ],
 };
 const normalize = (text: string) => text.toLowerCase()
   .replace(/['’]s\b/g,' is').replace(/n['’]t\b/g,' not');
 const words = (text: string) => normalize(text).match(/[a-z]+/g) ?? [];
 const stop = new Set('a an the my me of is are was it can you please tell i to for do has have been this so'.split(' '));
-const tokens = (text: string) => new Set(words(text).filter(w => !stop.has(w)));
+// Normalize job titles for similarity only. Keep the outbound privacy vocabulary separate.
+const normalizeTerm = (word:string) => word==='driver'||word==='courier' ? 'rider' : word;
+const tokens = (text: string) => new Set(words(text).filter(w => !stop.has(w)).map(normalizeTerm));
 const samples = Object.entries(examples).flatMap(([label,phrases]) =>
   phrases.map(phrase => ({ label, vector: tokens(phrase) })));
 const vocabulary = new Set(Object.values(examples).flat().flatMap(words));
@@ -53,6 +58,8 @@ function similarity(a: Set<string>, b: Set<string>) {
 
 export function classify(question: string): Tool | null {
   const vector = tokens(question);
+  // Do not interpret commands as questions just because they mention a status.
+  if (['cancel','change','mark','set','refund','delete'].some(word => vector.has(word))) return null;
   const scores = { [tracking]: 0, [delay]: 0, other: 0 };
   for (const sample of samples) {
     const key = sample.label as keyof typeof scores;

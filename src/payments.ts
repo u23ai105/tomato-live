@@ -59,7 +59,7 @@ export class PaymentsController {
   constructor(private database: Database) {}
 
   @Public() @Post('webhook') @HttpCode(200) @UseGuards(SignatureGuard)
-  @ApiHeader({ name: 'X-Signature', required: true, description: 't=<seconds>,v1=<hex HMAC-SHA256>' })
+  @ApiHeader({ name: 'X-Signature', required: true, description: 't=<unix seconds>,v1=<hex HMAC-SHA256 of timestamp, dot and exact raw body bytes>. Sign the original UTF-8 body and send within five minutes.' })
   @Limit('payment')
   async receive(@Body() body: PaymentEvent) {
     const amountPaise = toPaise(body.data.amount);

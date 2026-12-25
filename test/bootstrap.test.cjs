@@ -70,3 +70,24 @@ test('default ignores forwarded headers and one trusted hop reads only the neare
     assert.equal((await res.json()).ip,expected);
   }
 });
+
+test('Swagger documents checkout alternatives, evaluator responses, retry errors and SSE', async t=>{
+  const app=await createApp();
+  t.after(()=>app.close());
+  await app.listen(0,'127.0.0.1');
+  const {paths,components}=await (await fetch(await app.getUrl()+'/docs-json')).json();
+  const examples=paths['/api/orders'].post.requestBody.content['application/json'].examples;
+  assert.ok(examples.evaluation.value.total && !examples.evaluation.value.items);
+  assert.ok(examples.menu.value.items && !examples.menu.value.total);
+  for(const path of ['/api/eval/actors','/api/payments/webhook','/api/riders/{id}/location','/api/auth/login']){
+    const {responses}=paths[path].post;
+    assert.ok((responses[200]??responses[201]).content['application/json'].schema);
+    assert.ok(responses[429].headers['Retry-After']);
+  }
+  const pay=paths['/api/payments/webhook'].post;
+  assert.equal(pay.responses[409].content['application/json'].schema.$ref,'#/components/schemas/ApiError');
+  const track=paths['/api/orders/{id}/track'].get;
+  const frame=track.responses[200].content['text/event-stream'].example;
+  const sample=JSON.parse(frame.slice('data: '.length));
+  for(const field of components.schemas.TrackingSnapshot.required) assert.ok(field in sample);
+});
