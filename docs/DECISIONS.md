@@ -530,6 +530,18 @@ The edge rejects bodies above 100 KiB using the common JSON envelope. Proxy-gene
 
 The local classifier is the default even when a provider key exists. A separate opt-in is required before an external model can be called. Provider quotas bound requests, but cannot establish a price ceiling. The [test suite](../test/lifecycle.integration.cjs) uses an intercepted provider and asserts zero calls with a key alone. The public API's trace confirms local routing. The rehearsal uses disposable local infrastructure. The existing host still consumes AWS promotional credits while running. Never upgrade the Free Plan to extend this demo.
 
+## 026 · How do we know the simulator is telling the truth?
+
+**25 December 2026 · Implemented.** The simulator counts accepted receipts, current rider load and terminal SSE frames. Those observations alone cannot rule out a duplicate committed assignment that escaped the client. A [separate auditor](../test/audit-load.mjs) reads the 300 histories through the operator API, checking per-order payment, assignment and lifecycle event counts. A [second HTTP client](../test/evaluator.mjs) independently signs webhooks and decodes raw SSE frames. This avoids database access on the public host and provides a second measurement path. The audit still relies on the application's event log and the operator API's 300-order window. Run without unrelated traffic. The [integration tests](../test/lifecycle.integration.cjs) separately check database state under races.
+
+**Trade-off.** Retaining these checks costs test time and leaves synthetic records behind. They cannot reproduce unknown private test cases. The [assessment](EVALUATION.md) separates paced load from a burst and states which evidence came from each.
+
+## 027 · How should a stale tracking record fail?
+
+**25 December 2026 · Implemented.** A signed 32-bit integer can represent just under 25 days of milliseconds. The [tracking query](../src/tracking/snapshot.ts) previously converted a very old remaining lifetime to that type before deciding the position was stale. A fixture aged 31 days made support return 503. Clamp the remaining lifetime to zero in SQL before conversion. A stale position has no useful future timer. Keeping the row preserves the tracking-gap evidence and allows normal GPS recovery. A wider column alone would preserve a meaningless negative duration. The regression checks both the stream and the support tool. Neither should expose the old point or an ETA.
+
+The same review found a request to change delivery state could be mistaken for a tracking question. The tools were always read-only. The classifier now abstains on explicit action terms and normalizes common rider synonyms. This can also reject a valid mixed request. The client can ask a single supported question instead. Keep the provider vocabulary check separate from normalization.
+
 ## Decisions to take next
 
 | Topic | Question to settle | Evidence needed |

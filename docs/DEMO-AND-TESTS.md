@@ -2,6 +2,10 @@
 
 The results below distinguish public HTTPS tests from local component and release tests. For each run, record the commit, environment, seed, concurrent clients, worker count, duration, latency distribution and failed assertions. Keep tokens, signatures and secrets out of reports.
 
+## 25 December 2026 IST · independent evaluation
+
+See [the independent assessment](EVALUATION.md) for the public workload, all seven mandatory checks, bonus tests, recovery drills and known limitations. The following historical measurements are retained for comparison.
+
 ## Hardening verification · 24 December 2026 IST
 
 ### Public HTTPS after the compatible update

@@ -36,6 +36,12 @@ The [dashboard](http://127.0.0.1:3100/ops/) and rehearsal each use their own dis
 | 15–17 | AI Support, then the two shortage results in the terminal | Compare owner-scoped tools, operational diagnosis and what the data cannot prove. |
 | 17–20 | [Public run](DEMO-AND-TESTS.md), [health probe](../src/dispatch/health.ts) and [rollback](../deploy/runtime/activate.sh) | Describe the first failed run, the limits of a successful retest and how to recover safely. |
 
+## How to defend a result
+
+Open [the assessment](EVALUATION.md) and [one real demo timeline](order-demo.png). Explain the difference between the restaurant accepting an order and the rider accepting an offer. On this timeline the order is READY, the restaurant accepted it after payment, and a rider has accepted the shared route. The order stays READY until pickup. Two pickups and two deliveries remain on the rider's route. Explain why a second customer can change the ETA without learning the first customer's address.
+
+If asked about a bug, start with the 31-day-old GPS fixture. Tracking tried to fit a large negative time difference in a signed integer. The support tool correctly refused to invent an answer, but it returned 503 even though the order was available. The fix clamps expired lifetimes before casting. The regression now checks a stale indication, hidden coordinates and an unknown ETA in both views.
+
 ## Three questions to answer without notes
 
 ### How do you prevent double assignment?
@@ -78,7 +84,7 @@ The table has one logical row per rider. Updates still create index churn, old r
 
 **Can surge violate capacity?** No. When waiting demand exceeds fresh slots within 3 km, search expands immediately to at most 5 km. Otherwise it expands on retry. Compare the rehearsal's two p95 values on just four orders each. The [planner](../src/dispatch/routes.ts) tests legal stop sequences, extra time and promises. GPS can change, so acceptance rechecks the shared route. An infeasible pairing releases the reservation and requeues it.
 
-**What failed under load?** The first public attempt encountered an expired offer while the host was CPU constrained and the simulator waited on other riders. Polling now progresses independently. The later public test also had more idle time to recover CPU credits, so the experiment cannot isolate either factor. Say “300 orders submitted over two minutes, all delivered in 132.07 seconds” for that public run. Do not claim 300 completed in two minutes, sustained 50,000/day or guaranteed uptime.
+**What failed under load?** The first public attempt encountered an expired offer while the host was CPU constrained and the simulator waited on other riders. Polling now progresses independently. The first successful retest also had more idle time to recover CPU credits, so the experiment cannot isolate either factor. Say “300 orders submitted over two minutes, all delivered in 131.44 seconds” for the latest public run. Do not claim 300 completed in two minutes, sustained 50,000/day or guaranteed uptime.
 
 **Can the API be green while dispatch is down?** Yes. Liveness only checks the process. Readiness needs PostgreSQL, a worker poll within 20 seconds and no unleased job over 90 seconds overdue. An empty poll is progress. Scheduled retries for scarce riders are different from a stalled queue. One healthy worker can mask reduced throughput. Check both workers, oldest READY wait and disk separately.
 
@@ -86,6 +92,6 @@ The table has one logical row per rider. Updates still create index churn, old r
 
 > Tomato Live uses NestJS, PostgreSQL and PostGIS for payment-gated orders and asynchronous nearest-rider dispatch.<br>
 > Reservations, expiring offers and row locks protect rider capacity. SSE shows live movement and ETA, and support tools read the same order data.<br>
-> In a public test with 100 riders, 300 orders were submitted over two minutes and all were delivered in 132.07 seconds with zero double assignments.
+> In a public test with 100 riders, 300 orders were submitted over two minutes and all were delivered in 131.44 seconds with zero double assignments.
 
 Review the [AI usage log](../README.md#ai-usage-log) before any authorship declaration. Explain the code you understand and describe the help you used accurately.

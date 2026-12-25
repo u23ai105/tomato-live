@@ -8,7 +8,7 @@ Tomato Live is a food delivery backend for the India AI Open. The design separat
 
 The evaluation origin is `https://15.252.207.79`. Use [test actors](#test-logins-and-checkout) for customer, restaurant and rider tokens. Only synthetic orders and the organizer's mock payment provider belong here. The operator login is private. To try the interactive simulation controls, run the isolated dashboard below. See the [deployment guide](deploy/README.md) and [measurements](docs/DEMO-AND-TESTS.md).
 
-The [public workload retest](docs/DEMO-AND-TESTS.md) delivered all 300 orders submitted over two minutes with 100 riders. The database recorded zero double assignments, a 208 ms p95 to first offer and a 1.343 s p95 to acceptance. The 300 tracking streams completed in 132.07 seconds including final deliveries. The first run under CPU throttling exposed a simulator delay. Both runs and their limitations are recorded.
+The [25 December public assessment](docs/EVALUATION.md#public-results) delivered all 300 orders submitted over two minutes with 100 riders. All 300 streams closed on delivery. The last deliveries finished at 131.44 seconds. The [independent history audit](test/audit-load.mjs) found one assignment per order, with p95 of 198 ms to the first offer and 1.200 s to assignment from READY. The [HTTP evaluator](test/evaluator.mjs) separately checked the mandatory requirements and bonuses. See the [earlier CPU-constrained failure](docs/DEMO-AND-TESTS.md) and the [limits of these measurements](docs/EVALUATION.md#measurement-method).
 
 ## Rehearse the interview
 
@@ -27,7 +27,7 @@ The regular API serves the same page at `/ops/` with [admin sign-in](#test-login
 
 ![Tomato Live dashboard with simulated dispatch in Surat](docs/dashboard.png)
 
-Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). All positions and orders in the screenshot are synthetic.
+Map data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). All positions and orders in the screenshot are synthetic. See the [order list](docs/orders.png) and [shared route with assignment history](docs/order-demo.png) captured during the Chrome test. To refresh those two captures, run `DEMO_SCREENSHOTS="$PWD/docs" npm run test:ui` on the disposable fixture.
 
 ## One-command load demo
 
@@ -228,3 +228,5 @@ Read the [architecture](ARCHITECTURE.md), [decision history](docs/DECISIONS.md) 
 24 December 2026 — Codex separated simulator rider schedules, added a slow-rider regression, recorded the complete public retest and rebooted the host to verify recovery. The public deployment now runs support tools locally to avoid external inference charges.
 
 24 December 2026 — Codex added dispatch readiness, fixed proxy trust, hardened error and cache behavior, made external inference opt-in, and tested a compatible single-host update. It wrote the local rehearsal and walkthrough, ran public smoke and timeout checks, and recorded the results. The operator must review the implementation and any personal attestation before submission.
+
+25 December 2026 — Codex built a second HTTP client and history audit, checked the public workload, and reviewed concurrency, support and streaming. It reproduced a GPS age overflow with a month-old fixture and fixed it before rerunning the regression tests. It expanded OpenAPI responses, clarified the two checkout formats and improved classification of delay, proximity and unsupported action requests. External model calls stayed disabled throughout assessment.
